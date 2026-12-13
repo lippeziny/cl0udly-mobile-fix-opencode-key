@@ -4,6 +4,7 @@ import app.ocmobile.Graph
 import app.ocmobile.data.Prefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
@@ -244,24 +245,29 @@ class OpenCodeApi(private val prefs: Prefs) {
     suspend fun allProviders(): AllProvidersResponse =
         OcJson.decodeFromJsonElement(AllProvidersResponse.serializer(), call("GET", "/provider")!!)
 
-    suspend fun providerAuthMethods(): Map<String, List<AuthMethod>> =
+    suspend fun providerAuthMethods(): Map<String, List<AuthMethod>> = withTimeout(30_000) {
         OcJson.decodeFromJsonElement(
             MapSerializer(String.serializer(), ListSerializer(AuthMethod.serializer())),
             call("GET", "/provider/auth") ?: JsonObject(emptyMap()),
         )
+    }
 
     suspend fun setApiKey(providerId: String, key: String) {
-        call("PUT", "/auth/$providerId", body = buildJsonObject { put("type", "api"); put("key", key) })
+        withTimeout(30_000) {
+            call("PUT", "/auth/$providerId", body = buildJsonObject { put("type", "api"); put("key", key) })
+        }
     }
 
     suspend fun removeAuth(providerId: String) { call("DELETE", "/auth/$providerId") }
 
     /** Returns the sign-in link and a hint; method is an index from [providerAuthMethods]. */
     suspend fun oauthAuthorize(providerId: String, method: Int, inputs: Map<String, String> = emptyMap()): JsonObject =
-        call("POST", "/provider/$providerId/oauth/authorize", body = buildJsonObject {
-            put("method", method)
-            if (inputs.isNotEmpty()) putJsonObject("inputs") { inputs.forEach { (k, v) -> put(k, v) } }
-        }) as? JsonObject ?: JsonObject(emptyMap())
+        withTimeout(30_000) {
+            call("POST", "/provider/$providerId/oauth/authorize", body = buildJsonObject {
+                put("method", method)
+                if (inputs.isNotEmpty()) putJsonObject("inputs") { inputs.forEach { (k, v) -> put(k, v) } }
+            }) as? JsonObject ?: JsonObject(emptyMap())
+        }
 
     /** Device-code sign-in waits for the user to confirm in the browser, hence the long timeout. */
     private val longHttp by lazy { http.newBuilder().readTimeout(10, TimeUnit.MINUTES).callTimeout(0, TimeUnit.MILLISECONDS).build() }
