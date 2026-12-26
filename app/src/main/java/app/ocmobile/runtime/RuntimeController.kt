@@ -4,6 +4,7 @@ import app.ocmobile.BuildConfig
 import app.ocmobile.data.I18n
 import app.ocmobile.data.Vault
 import app.ocmobile.data.Brain
+import app.ocmobile.data.Jailbreak
 import app.ocmobile.data.CHAT_DIR
 import app.ocmobile.data.PhoneBridge
 import app.ocmobile.Graph
@@ -263,7 +264,7 @@ class RuntimeController(
             Brain.install()
             Brain.skipNpm()
             PhoneBridge.seedConfig()
-            app.ocmobile.data.Jailbreak.install()
+            Jailbreak.install()
             var cameUp = false
             medic.starting()
             val said = java.util.Collections.synchronizedList(ArrayList<String>())

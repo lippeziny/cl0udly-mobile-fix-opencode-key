@@ -10,6 +10,7 @@ import android.app.Application
 import app.ocmobile.api.EventHub
 import app.ocmobile.api.OpenCodeApi
 import app.ocmobile.data.Brain
+import app.ocmobile.data.Jailbreak
 import app.ocmobile.data.Catalog
 import app.ocmobile.data.LiveNotify
 import app.ocmobile.data.PhoneBridge
@@ -108,7 +109,7 @@ object Graph {
         Memory.sync()
         if (paths.rootfsReady) {
             Brain.install()
-            app.ocmobile.data.Jailbreak.install()
+            Jailbreak.install()
         }
         Vault.restore()
         Vault.reconcileAccount()
