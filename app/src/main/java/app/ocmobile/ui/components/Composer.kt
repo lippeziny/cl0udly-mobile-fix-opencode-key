@@ -455,7 +455,7 @@ fun ComposerHost(
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     // agent: switched with a tap, like Tab in the terminal
                     Row(
-                        Modifier.clip(Oc.round(10.dp)).tap(scale = 0.96f) { haptic(); prefs.agent = if (prefs.agent == "plan") "build" else "plan" }.padding(horizontal = 8.dp, vertical = 8.dp),
+                        Modifier.clip(Oc.round(10.dp)).tap(scale = 0.96f) { haptic(); prefs.agent = app.ocmobile.data.AgentSwitch.next() }.padding(horizontal = 8.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Txt(prefs.agent.replaceFirstChar { it.uppercase() }, size = 14.sp, color = if (Oc.terminal) c.link else c.text, maxLines = 1)
@@ -683,8 +683,8 @@ private fun AddSheet(
                         }, selected = prefs.permissionMode == k, subtitle = d)
                     }
                 }
-                "agent" -> agents.forEach { a ->
-                    PickRow(a.name.replaceFirstChar { it.uppercase() }, { prefs.agent = a.name; page = "main" }, selected = prefs.agent == a.name, subtitle = a.description)
+                "agent" -> app.ocmobile.data.AgentSwitch.listed(agents).forEach { a ->
+                    PickRow(a.name.replaceFirstChar { it.uppercase() }, { app.ocmobile.data.AgentSwitch.pick(a.name); page = "main" }, selected = prefs.agent == a.name, subtitle = a.description)
                 }
                 else -> if (sheet) {
                     // leaving for another screen: the sheet slides away first, then the screen opens
@@ -707,7 +707,7 @@ private fun AddSheet(
                     Spacer(Modifier.height(14.dp))
                     SettingsGroup {
                         SettingsRow("Plan mode", icon = Ic.ListCheck, circleIcon = true, trailing = {
-                            OcSwitch(prefs.agent == "plan") { prefs.agent = if (it) "plan" else "build" }
+                            OcSwitch(prefs.agent == "plan") { app.ocmobile.data.AgentSwitch.setPlan(it) }
                         })
                         SettingsRow("Sub-agents", subtitle = teamLabel(), icon = Ic.Users, circleIcon = true, chevron = true, onClick = { go { nav.push(Route.Team) } })
                         SettingsRow("Add a sub-agent", subtitle = "A name, a role and a model", icon = Ic.Plus, circleIcon = true, onClick = { go { app.ocmobile.data.Team.addRequested = true; nav.push(Route.Team) } })
@@ -730,7 +730,7 @@ private fun AddSheet(
                     if (!t) Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().height(1.dp).background(c.border))
                     PickRow(if (t) "Switch permission" else "Permission", { page = "perm" }, icon = Ic.Shield, trailing = permLabel[prefs.permissionMode], chevron = !t)
                     PickRow(if (t) "Switch agent" else "Agent", { page = "agent" }, icon = Ic.Bot, trailing = if (t) "tab, " + prefs.agent else prefs.agent.replaceFirstChar { it.uppercase() }, chevron = !t)
-                    PickRow(if (t) "Toggle plan mode" else "Plan mode", { prefs.agent = if (prefs.agent == "plan") "build" else "plan" }, icon = Ic.ListCheck, selected = !t && prefs.agent == "plan", trailing = if (t) (if (prefs.agent == "plan") "on" else "off") else null)
+                    PickRow(if (t) "Toggle plan mode" else "Plan mode", { app.ocmobile.data.AgentSwitch.setPlan(prefs.agent != "plan") }, icon = Ic.ListCheck, selected = !t && prefs.agent == "plan", trailing = if (t) (if (prefs.agent == "plan") "on" else "off") else null)
                     if (!t) Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().height(1.dp).background(c.border))
                     PickRow(if (t) "Connectors (MCP)" else "Connectors", { onDismiss(); nav.push(Route.Connectors) }, icon = Ic.Puzzle, chevron = !t)
                     PickRow("Skills", { onDismiss(); nav.push(Route.Skills) }, icon = Ic.Scroll, chevron = !t)

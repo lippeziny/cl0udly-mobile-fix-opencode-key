@@ -337,11 +337,15 @@ class RuntimeController(
                         val ok = v.isSuccess
                         // it came up after the start wait ran out: the app said "Starting…" forever over a working server (#35)
                         v.getOrNull()?.let { ver -> cameUp = true; if (state.value !is RuntimeState.Running) { came(ver); failures = 0 } }
-                        // not answering but computing: it is chewing on something big (compacting a long chat, a huge file),
-                        // and a restart would throw that away and start it over. Ten minutes of that is a hang after all
+                        // not answering but busy: chewing on something big (compacting a long chat, a huge file) or
+                        // waiting on the model in a chat that is still running. A restart would throw that work
+                        // away and start it over, the "server restarted by itself and the reply took longer" bug.
                         val working = !ok && cpuTicks() - cpu > 100
-                        busySince = if (!working) 0L else if (busySince == 0L) System.currentTimeMillis() else busySince
-                        val patience = working && System.currentTimeMillis() - busySince < 600_000
+                        val chatting = Graph.chats.statuses.value.isNotEmpty()
+                        val busyNow = working || chatting
+                        busySince = if (!busyNow) 0L else if (busySince == 0L) System.currentTimeMillis() else busySince
+                        // ten minutes of computing is a hang after all; a chat waiting on a free model gets twenty
+                        val patience = busyNow && System.currentTimeMillis() - busySince < if (chatting) 1_200_000 else 600_000
                         if (patience && bad == 0) logLine("Server is busy, waiting for it") // i18n-ignore
                         bad = if (ok) 0 else if (patience) maxOf(bad, 1) else bad + 1
                         // never answered since this start: a weak phone can take minutes over its first request (reading from

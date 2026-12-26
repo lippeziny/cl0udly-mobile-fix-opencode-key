@@ -294,6 +294,8 @@ class Prefs(ctx: Context) {
     /** The model picked last, provider<tab>model<tab>variant: what a new chat starts with. */
     var defaultModel by str("default_model", "")
     var agent by str("agent", "build")
+    /** Who was on before plan mode: turning plan mode off comes back to it, not always to build. */
+    var agentBeforePlan by str("agent_before_plan", "build")
     /** Saved setups (Profiles): name, provider, model, variant, agent, permission mode; tab-separated, one per line. */
     var profiles by str("profiles", "")
     var permissionMode by str("permission_mode", "auto")  // ask | edits | auto

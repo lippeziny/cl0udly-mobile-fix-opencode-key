@@ -55,14 +55,19 @@ class EventHub(private val api: OpenCodeApi, private val runtime: RuntimeControl
             val now = System.currentTimeMillis()
             if (failingSince == 0L) failingSince = now
             // a slow phone's server can take long to open it after a start (#32): restarting it at 20 s cut its start off
-            // again and again, so it waits 45 s (two minutes while health still answers), three minutes between restarts
-            if (local && now - failingSince > 45_000 && now - restarted > 180_000 && runtime.state.value is RuntimeState.Running &&
-                (now - failingSince > 120_000 || runCatching { api.healthVersionOrThrow(patient = true) }.isFailure) &&
-                // still loading or compacting: it opens the stream when it is through (the watchdog has the last word)
-                !(now - failingSince < 600_000 && runtime.isWorking())) {
-                restarted = now; failingSince = 0L
-                runtime.logLine("event stream never opened: restarting the server") // i18n-ignore
-                runtime.stopServer(); delay(1500); runtime.startServer()
+            // again and again, so it waits 45 s, three minutes between restarts. The stream failing for two minutes
+            // with a healthy server used to restart it while a chat was waiting on the model (server restarted by
+            // itself, reply took longer): now a healthy server gets three minutes, and a busy one ten.
+            val ripe = local && now - failingSince > 45_000 && now - restarted > 180_000 && runtime.state.value is RuntimeState.Running
+            if (ripe) {
+                val busy = runtime.isWorking() || Graph.chats.statuses.value.isNotEmpty()
+                val hold = busy && now - failingSince < 600_000
+                val healthDead = !hold && runCatching { api.healthVersionOrThrow(patient = true) }.isFailure
+                if (!hold && (healthDead || now - failingSince > 180_000)) {
+                    restarted = now; failingSince = 0L
+                    runtime.logLine("event stream never opened: restarting the server") // i18n-ignore
+                    runtime.stopServer(); delay(1500); runtime.startServer()
+                }
             }
             delay(backoff)
             backoff = (backoff * 2).coerceAtMost(8000)

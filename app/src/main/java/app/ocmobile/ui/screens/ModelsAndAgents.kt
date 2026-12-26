@@ -160,7 +160,7 @@ fun AgentsScreen(nav: Nav) {
                             Txt("Edit", Modifier.clip(Oc.pill).clickable { editing = a.name }.padding(horizontal = 10.dp, vertical = 12.dp), size = 14.sp, color = c.textDim)
                         },
                         onClick = {
-                            Graph.prefs.agent = a.name
+                            app.ocmobile.data.AgentSwitch.pick(a.name)
                             scope.launch { runCatching { Graph.api.patchConfig(buildJsonObject { put("default_agent", a.name) }) } }
                         },
                     )

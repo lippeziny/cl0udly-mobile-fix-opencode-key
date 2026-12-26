@@ -245,10 +245,9 @@ fun KimiModelPanel(onDismiss: () -> Unit, onMore: () -> Unit, onTeam: (() -> Uni
     val agents by Graph.catalog.agents.collectAsState()
     LaunchedEffect(Unit) { if (agents.isEmpty()) runCatching { Graph.catalog.refresh() } }
     val current = Graph.catalog.model(prefs.providerId, prefs.modelId)
-    val agentList = agents.filter { it.mode != "subagent" && !it.hidden }.map { it.name to it.description }
-        .ifEmpty { listOf("build" to "Makes changes and runs commands", "plan" to "Reads and plans, doesn't change files") }
+    val agentList = app.ocmobile.data.AgentSwitch.listed(agents).map { it.name to it.description.orEmpty() }
     fun pickAgent(name: String) {
-        prefs.agent = name
+        app.ocmobile.data.AgentSwitch.pick(name)
         scope.launch { runCatching { Graph.api.patchConfig(kotlinx.serialization.json.buildJsonObject { put("default_agent", kotlinx.serialization.json.JsonPrimitive(name)) }) } }
     }
     // opens out of the model pill with a little give and folds back into it before it goes
@@ -331,7 +330,7 @@ fun KimiModelPanel(onDismiss: () -> Unit, onMore: () -> Unit, onTeam: (() -> Uni
                                     .ifEmpty { listOf("build" to "Makes changes and runs commands", "plan" to "Reads and plans, doesn't change files") }
                                 list.forEach { (name, desc) ->
                                     KimiPanelRow(name.replaceFirstChar { it.uppercase() }, desc, prefs.agent == name) {
-                                        prefs.agent = name
+                                        app.ocmobile.data.AgentSwitch.pick(name)
                                         scope.launch { runCatching { Graph.api.patchConfig(kotlinx.serialization.json.buildJsonObject { put("default_agent", kotlinx.serialization.json.JsonPrimitive(name)) }) } }
                                         page = "main"
                                     }
@@ -648,8 +647,8 @@ fun KimiAddPanel(
                             }
                             "agent" -> {
                                 KimiBackRow("Agent") { page = "main" }
-                                agents.filter { it.mode != "subagent" && !it.hidden }.ifEmpty { agents }.forEach { a ->
-                                    KimiPanelRow(a.name.replaceFirstChar { it.uppercase() }, a.description, prefs.agent == a.name) { prefs.agent = a.name; page = "main" }
+                                app.ocmobile.data.AgentSwitch.listed(agents).forEach { a ->
+                                    KimiPanelRow(a.name.replaceFirstChar { it.uppercase() }, a.description, prefs.agent == a.name) { app.ocmobile.data.AgentSwitch.pick(a.name); page = "main" }
                                 }
                             }
                             else -> {
