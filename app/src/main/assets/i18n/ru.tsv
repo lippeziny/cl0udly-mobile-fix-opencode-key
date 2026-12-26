@@ -151,7 +151,7 @@ Files the agent makes show as cards you can open or save to Downloads	Файлы
 First launch of the day	Первый запуск за день
 Five more minutes…	Ещё пять минуточек…
 Fix	Исправить
-Flat panels and Inter, like the desktop app	Плоские панели и Inter, как в приложении для ПК
+Flat panels and typ0, like the desktop app	Плоские панели и typ0, как в приложении для ПК
 Forecast for today:	Прогноз на сегодня:
 For example: Researcher (reads the code and finds what to change), Coder (makes the change), Reviewer (checks it and runs the tests).	Например: Исследователь (читает код и находит, что менять), Кодер (вносит правку), Ревьюер (проверяет и запускает тесты).
 Fork	Ответвить
@@ -2297,7 +2297,7 @@ Find in chat	Найти в чате
 Nothing	Нет
 Couldn't save the chat	Не удалось сохранить чат
 Chats, files and keys are kept on this phone. A message goes straight to the provider of the model you picked. We see none of it.	Чаты, файлы и ключи лежат на этом телефоне. Сообщение идёт прямо к провайдеру выбранной модели. Мы ничего из этого не видим.
-cl0udly is free software under the GNU GPL, version 3 or later. It comes with no warranty. An unofficial client for OpenCode (MIT). It carries proot and libtalloc from the Termux packages (GPL-2.0, LGPL-3.0) and downloads Ubuntu Base 24.04 on the first run. The fonts Inter, Red Hat Display and JetBrains Mono are under the SIL Open Font License.	cl0udly это свободная программа под лицензией GNU GPL версии 3 или новее. Гарантий нет. Неофициальный клиент для OpenCode (MIT). Внутри proot и libtalloc из пакетов Termux (GPL-2.0, LGPL-3.0), при первом запуске скачивается Ubuntu Base 24.04. Шрифты Inter, Red Hat Display и JetBrains Mono под лицензией SIL Open Font License.
+cl0udly is free software under the GNU GPL, version 3 or later. It comes with no warranty. An unofficial client for OpenCode (MIT). It carries proot and libtalloc from the Termux packages (GPL-2.0, LGPL-3.0) and downloads Ubuntu Base 24.04 on the first run. The fonts typ0, Source Serif 4 and JetBrains Mono are under the SIL Open Font License.	cl0udly это свободная программа под лицензией GNU GPL версии 3 или новее. Гарантий нет. Неофициальный клиент для OpenCode (MIT). Внутри proot и libtalloc из пакетов Termux (GPL-2.0, LGPL-3.0), при первом запуске скачивается Ubuntu Base 24.04. Шрифты typ0, Source Serif 4 и JetBrains Mono под лицензией SIL Open Font License.
 This phone can't open the picture	Телефон не может открыть эту картинку
 OpenCode didn't start	OpenCode не запустился
 Nothing on this phone can open it	На телефоне нечем это открыть
@@ -2417,3 +2417,29 @@ Show another widget here	Показать здесь другой виджет
 Widget	Виджет
 Open cl0udly	Открыть cl0udly
 Your widgets	Ваши виджеты
+Time limit for commands	Лимит времени для команд
+The last reply is still stopping. Try again in a moment.	Прошлый ответ ещё останавливается. Попробуй через пару секунд.
+The server refused the key	Сервер не принял ключ
+Android apps	Приложения для Android
+The agent builds an APK right on the phone. Java and Google's Android API, about 400 MB	Агент собирает APK прямо на телефоне. Java и Android API от Google, около 400 МБ
+Phaser and three.js for 2D and 3D games that work offline, 2 MB	Phaser и three.js для 2D и 3D игр, которые работают без интернета, 2 МБ
+On mobile data your carrier may share one address between many people, and the cap counts all of them. On Wi-Fi it is often free again.	В мобильной сети оператор может давать один адрес многим людям, и лимит считает их всех. По Wi-Fi он часто снова свободен.
+Custom provider	Свой провайдер
+Installed. Ask in a chat: make me an app	Установлено. Попроси в чате: сделай мне приложение
+Already installed	Уже установлено
+Any OpenAI or Anthropic compatible API, Ollama, your own server	Любой API формата OpenAI или Anthropic, Ollama, свой сервер
+Time limit for one command. A command that hangs is stopped and the agent goes on.	Лимит времени на одну команду. Зависшая команда останавливается, и агент работает дальше.
+2 min	2 мин
+10 min	10 мин
+30 min	30 мин
+It makes Android apps	Делает приложения для Android
+Install the kit in Settings, OpenCode, Local server, then describe an app or a game. The agent builds an APK right on the phone, and you install it. This is the first version of it	Установи набор в Настройки, OpenCode, «Локальный сервер» и опиши приложение или игру. Агент соберёт APK прямо на телефоне, а ты его установишь. Это первая версия
+Long tasks use fewer tokens	Долгие задачи тратят меньше токенов
+Old command output is shortened before it is sent again. The chat itself keeps everything	Старый вывод команд сокращается перед повторной отправкой. В самом чате остаётся всё
+A time limit for commands	Лимит времени для команд
+A command that hangs is stopped after 10 minutes, and the agent goes on. Change the limit in Settings, Sub-agents	Зависшая команда останавливается через 10 минут, и агент работает дальше. Лимит меняется в Настройки, «Субагенты»
+Providers with the Anthropic format	Провайдеры с форматом Anthropic
+Custom provider in Providers now takes them too: paste the address and the key	«Свой провайдер» теперь принимает и их: вставь адрес и ключ
+A typeface of our own	Свой шрифт
+typ0, drawn by us, in the whole app	typ0, нарисованный нами, во всём приложении
+A crash after opening many chats, an error when you edited a message while the reply was still going, limits that disappeared on mobile data, a hint that ran under the microphone	Вылет после открытия многих чатов, ошибка при правке сообщения во время ответа, лимиты, пропадавшие в мобильной сети, подсказка, заходившая под микрофон

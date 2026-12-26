@@ -43,7 +43,7 @@ import app.ocmobile.ui.components.Txt
 import app.ocmobile.ui.theme.DesktopDark
 import app.ocmobile.ui.theme.DarkColors
 import app.ocmobile.ui.theme.Ic
-import app.ocmobile.ui.theme.InterFamily
+import app.ocmobile.ui.theme.SansFamily
 import app.ocmobile.ui.theme.Oc
 import app.ocmobile.ui.theme.OcColors
 import app.ocmobile.ui.theme.TerminalDark
@@ -114,7 +114,7 @@ fun EditionScreen(nav: Nav) {
 @Composable
 internal fun LookPreview(l: Look) {
     val p: OcColors = l.dark
-    val font: FontFamily = when (l.id) { "terminal" -> FontFamily.Monospace; else -> InterFamily }
+    val font: FontFamily = when (l.id) { "terminal" -> FontFamily.Monospace; else -> SansFamily }
     val head: FontFamily = when (l.id) { "claude" -> SerifDisplay; else -> font }
     val r: (Dp) -> Shape = { d -> when (l.id) { "terminal" -> RoundedCornerShape(0.dp); "desktop" -> RoundedCornerShape(6.dp); else -> RoundedCornerShape((d * l.radius).let { x -> l.radiusMax?.let { x.coerceAtMost(it.dp) } ?: x }) } }
     val send = l.sendColor?.invoke(p) ?: p.text

@@ -57,7 +57,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
 import kotlinx.coroutines.launch
 
-private val popular = listOf("opencode-go", "opencode", "anthropic", "openai", "github-copilot", "google", "openrouter", "xai", "deepseek", "groq", "mistral", "zai", "moonshotai")
+private val popular = listOf("opencode-go", "opencode", "anthropic", "openai", "github-copilot", "google", "openrouter", "xai", "deepseek", "groq", "mistral", "nvidia", "zai", "moonshotai")
 
 @Composable
 fun ProvidersScreen(nav: Nav) {
@@ -144,7 +144,7 @@ fun ProvidersScreen(nav: Nav) {
                 Box(Modifier.padding(top = 4.dp)) {
                     SettingsGroup {
                         SettingsRow("Free models", subtitle = "Copilot and OpenCode's free ones", icon = Ic.Sparkle, chevron = true, onClick = { nav.push(app.ocmobile.ui.Route.Login) })
-                        SettingsRow("Your own server", subtitle = "Ollama, vLLM, LM Studio, any OpenAI or Anthropic API", icon = Ic.Server, chevron = true, onClick = { custom = "custom" })
+                        SettingsRow("Custom provider", subtitle = "Any OpenAI or Anthropic compatible API, Ollama, your own server", icon = Ic.Server, chevron = true, onClick = { custom = "custom" })
                         SettingsRow("Pollinations key", subtitle = "Pollinations works again with a key", icon = Ic.Key, chevron = true, onClick = { custom = "pollinations" })
                         if (!Graph.devices.isRemote) SettingsRow("Your saved keys", subtitle = "Every key you entered, shown after the phone's lock", icon = Ic.Key, chevron = true, onClick = { unlock() })
                     }

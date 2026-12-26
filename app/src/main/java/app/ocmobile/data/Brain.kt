@@ -71,6 +71,7 @@ object Brain {
             File(configDir, "cl0udly-brain.json").writeText(buildJsonObject {
                 put("style", p.brainStyle)
                 put("pruneChars", p.brainPrune.toIntOrNull() ?: 8000)
+                put("commandMinutes", p.commandMinutes.toIntOrNull() ?: 10)
                 put("helpers", buildJsonArray { })
             }.toString())
         }

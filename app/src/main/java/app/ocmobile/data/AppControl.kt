@@ -92,6 +92,7 @@ object AppControl {
             switch("model_per_chat", "Model per chat", "Models", { p.modelPerChat }) { p.modelPerChat = it },
             switch("continue_after_cut", "Continue after a cut-off", "Models", { p.autoContinue }) { p.autoContinue = it },
             switch("brief_replies", "Brief, and checks every step", "Team", { p.brainStyle }) { p.brainStyle = it; Brain.writeSettings() },
+            choice("command_limit", "Time limit for commands", "Team", app.ocmobile.ui.screens.COMMAND_LIMITS, { p.commandMinutes }) { p.commandMinutes = it; Brain.writeSettings() },
             choice("permissions", "Permissions", "Permissions", listOf("ask" to "Ask", "edits" to "Auto-edit", "auto" to "Auto"), { p.permissionMode },
                 { v -> val order = listOf("ask", "edits", "auto"); if (order.indexOf(v) > order.indexOf(p.permissionMode)) "The agent will do more on its own, without asking you first." else null }) { p.permissionMode = it },
             switch("answer_itself", "Answer questions by itself", "Permissions", { p.questionAuto }, { if (it) "A question you don't answer for 10 minutes, the agent decides itself." else null }) { p.questionAuto = it },

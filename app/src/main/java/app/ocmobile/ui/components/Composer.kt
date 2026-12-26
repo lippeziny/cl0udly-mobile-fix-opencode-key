@@ -256,6 +256,8 @@ fun ComposerHost(
     val open = longDraft || (focused && (imeOpening || noKeyboard))
     val morph = androidx.compose.animation.core.animateFloatAsState(if (open) 1f else 0f, tween(MORPH_MS, delayMillis = if (open && !longDraft) MORPH_DELAY else 0, easing = MORPH_EASE), label = "inputMorph")
     val cloudShape = remember { MorphRound { 31f - 7f * morph.value } }
+    // the grey text gets the whole width only once the buttons are out of its way
+    val roomy by remember { androidx.compose.runtime.derivedStateOf { morph.value > 0.99f } }
 
     // Enter sends on a physical keyboard by default (Settings → Enter key). Enter never stops a running task.
     val enterMode = enterKeyModeFromPref(prefs.enterKeyModeValue)
@@ -362,10 +364,11 @@ fun ComposerHost(
                     Box(Modifier.heightIn(min = 40.dp).pointerInput(Unit) {
                         detectTapGestures { fieldFocus.requestFocus(); kb?.show() }
                     }, contentAlignment = Alignment.CenterStart) {
-                        if (state.text.isEmpty()) {
+                        // the field itself is as wide as the open card: folded, what it says in grey must end before the mic
+                        if (state.text.isEmpty()) Box(Modifier.padding(end = if (roomy) 0.dp else CLOUD_FOLDED_END)) {
                             if (stopping && !focused) WorkingFor(sessionId)
                             else androidx.compose.animation.Crossfade(offered ?: "", animationSpec = tween(Mo.SMALL, easing = Mo.Out), label = "offer") { o -> // i18n-ignore
-                                if (o.isEmpty()) Txt(placeholder, size = CLOUD_TEXT, color = c.textDim, maxLines = 1) else Txt(o, size = CLOUD_TEXT, color = c.textDim, maxLines = 1, raw = true)
+                                if (o.isEmpty()) Txt(placeholder, size = CLOUD_TEXT, color = c.textDim, maxLines = 1) else Offer(o)
                             }
                         }
                         BasicTextField(
@@ -896,6 +899,25 @@ private val MORPH_EASE = androidx.compose.animation.core.CubicBezierEasing(0.05f
 
 /** Claude's 18sp, at the phone's own font size (see the density note in [ComposerHost]). */
 private val CLOUD_TEXT = 18.sp
+
+/**
+ * What the folded line's buttons take of the field's right side, with a 10dp gap before the mic. From [CloudInput]:
+ * the text starts at 11 + 40 + 14, the mic at w - 11 - 40 - 13.5 - 40, and the field is w - 29 wide.
+ */
+private val CLOUD_FOLDED_END = 150.5.dp
+
+/**
+ * The next step offered in the empty field. The arrow sends it as it is, so all of it has to be readable: one that
+ * doesn't fit the line is set smaller on two, which keeps the field's height.
+ */
+@Composable
+private fun Offer(text: String) = androidx.compose.foundation.layout.BoxWithConstraints(contentAlignment = Alignment.CenterStart) {
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val style = TextStyle(fontSize = CLOUD_TEXT, fontFamily = Oc.body)
+    val wide = remember(text, style) { measurer.measure(text, style, softWrap = false, maxLines = 1).size.width }
+    if (wide <= constraints.maxWidth) Txt(text, size = CLOUD_TEXT, color = Oc.c.textDim, maxLines = 1, raw = true)
+    else Txt(text, size = 14.sp, color = Oc.c.textDim, maxLines = 2, lineHeight = 18.sp, raw = true)
+}
 
 /**
  * cl0udly's send button. Idle: an ink circle with the arrow. While the agent works it is a quiet circle with a

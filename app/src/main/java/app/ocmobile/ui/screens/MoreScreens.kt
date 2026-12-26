@@ -249,6 +249,21 @@ fun ServerScreen(nav: Nav) {
                 else SettingsRow("Install dev tools", subtitle = "git, ripgrep, curl, python3, about 120 MB", icon = Ic.Terminal, onClick = { install(false) })
                 if (haveCc) SettingsRow("Update compilers", subtitle = "Installed: gcc, g++, make. Updates once a day at most", icon = Ic.Refresh, onClick = { updateOr(true, prefs.compilersUpdated) })
                 else SettingsRow("Install compilers", subtitle = "gcc, g++, make for building code, about 250 MB", icon = Ic.Terminal, onClick = { install(true) })
+                // the kits: what the agent needs to make an app or a game, fetched once
+                app.ocmobile.data.Kits.all.forEach { k ->
+                    val have = remember(tools, tools?.size) { app.ocmobile.data.Kits.ready(k) }
+                    SettingsRow(k.title, subtitle = if (have) "Installed. Ask in a chat: make me an app" else k.what, icon = if (have) Ic.Check else Ic.Download, onClick = {
+                        if (have) Graph.chats.toasts.tryEmit(app.ocmobile.data.I18n.t("Already installed"))
+                        else {
+                            val lines = mutableStateListOf<String>(); tools = lines
+                            Graph.scope.launch {
+                                val code = Graph.runtime.installKit(k) { l -> Graph.scope.launch(Dispatchers.Main) { lines.add(l) } }
+                                lines.add(if (code == 0) "✓ Done" else "✗ Failed (exit $code)")
+                                measure()
+                            }
+                        }
+                    })
+                }
                 SettingsRow("Don't kill the server in background", subtitle = "Exempt the app from battery optimization", icon = Ic.Zap, onClick = {
                     ctx.openIn(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 })

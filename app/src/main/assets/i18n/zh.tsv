@@ -151,7 +151,7 @@ Files the agent makes show as cards you can open or save to Downloads	智能体�
 First launch of the day	今天首次启动
 Five more minutes…	再睡五分钟…
 Fix	修复
-Flat panels and Inter, like the desktop app	扁平面板和 Inter 字体，像桌面应用
+Flat panels and typ0, like the desktop app	扁平面板和 typ0 字体，像桌面应用
 Forecast for today:	今日预报：
 For example: Researcher (reads the code and finds what to change), Coder (makes the change), Reviewer (checks it and runs the tests).	例如：研究员（读代码并找出要改的地方）、程序员（动手修改）、审查员（检查并运行测试）。
 Fork	分叉
@@ -2297,7 +2297,7 @@ Find in chat	在聊天中查找
 Nothing	没有
 Couldn't save the chat	无法保存聊天
 Chats, files and keys are kept on this phone. A message goes straight to the provider of the model you picked. We see none of it.	聊天、文件和密钥都保存在这部手机上。消息直接发给你所选模型的提供商，我们什么都看不到。
-cl0udly is free software under the GNU GPL, version 3 or later. It comes with no warranty. An unofficial client for OpenCode (MIT). It carries proot and libtalloc from the Termux packages (GPL-2.0, LGPL-3.0) and downloads Ubuntu Base 24.04 on the first run. The fonts Inter, Red Hat Display and JetBrains Mono are under the SIL Open Font License.	cl0udly 是自由软件，采用 GNU GPL 第 3 版或更高版本，不提供任何担保。OpenCode 的非官方客户端（MIT）。内含来自 Termux 软件包的 proot 和 libtalloc（GPL-2.0、LGPL-3.0），首次运行时下载 Ubuntu Base 24.04。Inter、Red Hat Display 和 JetBrains Mono 字体采用 SIL Open Font License。
+cl0udly is free software under the GNU GPL, version 3 or later. It comes with no warranty. An unofficial client for OpenCode (MIT). It carries proot and libtalloc from the Termux packages (GPL-2.0, LGPL-3.0) and downloads Ubuntu Base 24.04 on the first run. The fonts typ0, Source Serif 4 and JetBrains Mono are under the SIL Open Font License.	cl0udly 是自由软件，采用 GNU GPL 第 3 版或更高版本，不提供任何担保。OpenCode 的非官方客户端（MIT）。内含来自 Termux 软件包的 proot 和 libtalloc（GPL-2.0、LGPL-3.0），首次运行时下载 Ubuntu Base 24.04。typ0、Source Serif 4 和 JetBrains Mono 字体采用 SIL Open Font License。
 This phone can't open the picture	这部手机无法打开该图片
 OpenCode didn't start	OpenCode 没有启动
 Nothing on this phone can open it	这部手机上没有应用能打开它
@@ -2417,3 +2417,29 @@ Show another widget here	在这里显示另一个小组件
 Widget	小组件
 Open cl0udly	打开 cl0udly
 Your widgets	你的小组件
+Time limit for commands	命令时间限制
+The last reply is still stopping. Try again in a moment.	上一条回复仍在停止，请稍后再试。
+The server refused the key	服务器拒绝了密钥
+Android apps	Android 应用
+The agent builds an APK right on the phone. Java and Google's Android API, about 400 MB	智能体直接在手机上构建 APK。包含 Java 和 Google 的 Android API，约 400 MB
+Phaser and three.js for 2D and 3D games that work offline, 2 MB	Phaser 和 three.js，用于可离线运行的 2D 和 3D 游戏，2 MB
+On mobile data your carrier may share one address between many people, and the cap counts all of them. On Wi-Fi it is often free again.	使用移动数据时，运营商可能让许多人共用一个地址，限额会把所有人都算进去。换到 Wi-Fi 往往就能继续使用。
+Custom provider	自定义服务商
+Installed. Ask in a chat: make me an app	已安装。在聊天中说：帮我做个应用
+Already installed	已安装
+Any OpenAI or Anthropic compatible API, Ollama, your own server	任何兼容 OpenAI 或 Anthropic 的 API、Ollama、自己的服务器
+Time limit for one command. A command that hangs is stopped and the agent goes on.	单条命令的时间限制。卡住的命令会被停止，智能体继续工作。
+2 min	2 分钟
+10 min	10 分钟
+30 min	30 分钟
+It makes Android apps	它会做安卓应用
+Install the kit in Settings, OpenCode, Local server, then describe an app or a game. The agent builds an APK right on the phone, and you install it. This is the first version of it	在“设置”、OpenCode、“本地服务器”中安装工具包，然后描述你想要的应用或游戏。智能体直接在手机上生成 APK，由你安装。这是该功能的第一个版本
+Long tasks use fewer tokens	长任务消耗更少的 token
+Old command output is shortened before it is sent again. The chat itself keeps everything	旧的命令输出在再次发送前会被缩短。聊天本身保留全部内容
+A time limit for commands	命令时间限制
+A command that hangs is stopped after 10 minutes, and the agent goes on. Change the limit in Settings, Sub-agents	卡住的命令会在 10 分钟后停止，智能体继续工作。可在“设置”、“子智能体”中更改限制
+Providers with the Anthropic format	支持 Anthropic 格式的服务商
+Custom provider in Providers now takes them too: paste the address and the key	“自定义服务商”现在也支持它们：粘贴地址和密钥即可
+A typeface of our own	我们自己的字体
+typ0, drawn by us, in the whole app	typ0，由我们绘制，用于整个应用
+A crash after opening many chats, an error when you edited a message while the reply was still going, limits that disappeared on mobile data, a hint that ran under the microphone	打开多个聊天后的崩溃、回复过程中编辑消息时的错误、使用移动数据时限额消失、提示文字被麦克风遮挡

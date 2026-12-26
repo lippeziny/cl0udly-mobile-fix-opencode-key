@@ -150,7 +150,7 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
         else msg.removePrefix("Error: ").lineSequence().first().trim().take(240) // i18n-ignore
     val toasts = MutableSharedFlow<String>(extraBufferCapacity = 8)
 
-    private val chats = HashMap<String, Chat>()
+    private val chats = LinkedHashMap<String, Chat>()
 
     /** Tasks cut off when the server stopped: the chat offers to continue or cancel. */
     val interrupted = MutableStateFlow(prefs.interruptedIds.split(',').filter { it.isNotBlank() }.toSet())
@@ -212,7 +212,11 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
             events.generation.collect { g ->
                 if (g > 0) {
                     refreshSessions()
-                    chats.values.forEach { c -> launch { c.load() } }
+                    // only what is looked at or working: every chat opened since the start was read again after each
+                    // reconnect, which kept a slow phone's server busy, so the stream dropped again (#50)
+                    val (live, idle) = chats.keys.toList().partition { inUse(it) }
+                    idle.forEach { chats.remove(it) }
+                    live.forEach { id -> chats[id]?.let { c -> launch { c.load() } } }
                 }
             }
         }
@@ -226,9 +230,19 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
     /** Child sessions of [id]: helpers the main agent started with the task tool. */
     fun children(id: String): List<Session> = all.value.values.filter { it.parentID == id }.sortedBy { it.time.created }
 
-    fun chat(id: String): Chat = chats.getOrPut(id) {
-        Chat(id, api).also { it.directory = session(id)?.directory }
+    fun chat(id: String): Chat {
+        chats[id]?.let { return it }
+        // chats left behind go, the longest-open first: each keeps its pictures, and a day of them ran the app out of
+        // memory (#51). Opening one again reads it from the server, as the first time
+        val extra = chats.keys.filter { !inUse(it) }
+        extra.take((extra.size - KEEP_CHATS + 1).coerceAtLeast(0)).forEach { chats.remove(it) }
+        return Chat(id, api).also { it.directory = session(id)?.directory; chats[id] = it }
     }
+
+    /** On a screen, answering, waiting for you, or being put right by the app: such a chat must keep its messages. */
+    private fun inUse(id: String): Boolean = (viewers[id] ?: 0) > 0 || viewing == id || session(id)?.parentID?.let { p -> p.isNotBlank() && ((viewers[p] ?: 0) > 0 || viewing == p) } == true || statuses.value.containsKey(id) || id in compacting ||
+        stopping.containsKey(id) || stalled.value.containsKey(id) || permissions.value.any { it.sessionID == id } || questions.value.any { it.sessionID == id } ||
+        chats[id]?.messages?.any { it.id.startsWith("zzzz-local-") } == true
 
     fun forget(id: String) { chats.remove(id) }
 
@@ -650,13 +664,14 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
 
     /** The server refuses to go back while the turn still runs, and it ends a moment after the stop. */
     private suspend fun abortAndWait(id: String, dir: String?) {
-        if (statuses.value[id] == null) { runCatching { api.abort(id, dir) }; return }
         // our own stop: neither a failure nor a finished task
         val now = System.currentTimeMillis()
         cutForSend[id] = now; stoppedAt[id] = now
-        runCatching { api.abort(id, dir) }
-        kotlinx.coroutines.withTimeoutOrNull(8_000) { statuses.first { it[id] == null } }
-        stoppedAt.remove(id, now)
+        // the server is asked, not the app's own list: that one may have missed the start of the turn, and going back
+        // while the turn runs deletes the message it is writing to; it then dies on a database error (#48)
+        val quiet = try { stopTurn({ api.abort(id, dir) }, { api.statuses(dir)[id]?.str("type")?.let { it != "idle" } == true }) } finally { stoppedAt.remove(id, now) }
+        if (!quiet) error(I18n.t("The last reply is still stopping. Try again in a moment."))
+        kotlinx.coroutines.withTimeoutOrNull(3_000) { statuses.first { it[id] == null } }
     }
 
     /** Brings back what undoFrom took away; possible until the next message is sent. */
@@ -898,6 +913,25 @@ internal const val ASK_INSTRUCTION = "When the request leaves a real choice open
     "options in the user's language, the one you'd pick first with \"(Recommended)\" after its label; the user can also type " + // i18n-ignore
     "their own answer. Ask everything you need in one go, then carry on. Don't ask about what you can find out yourself, " + // i18n-ignore
     "about small details, or for permission to continue." // i18n-ignore
+
+/**
+ * Stops a turn and waits until the server itself says it is over; false when it still runs after [limit] ms.
+ * Asked for once more midway: a stop that comes before the turn got going can pass it by.
+ */
+internal suspend fun stopTurn(abort: suspend () -> Unit, running: suspend () -> Boolean, limit: Long = 20_000, step: Long = 300): Boolean {
+    runCatching { abort() }
+    var waited = 0L
+    while (true) {
+        // no answer is not "over"
+        if (runCatching { running() }.getOrDefault(true).not()) return true
+        if (waited >= limit) return false
+        delay(step); waited += step
+        if (waited % (step * 10) == 0L) runCatching { abort() }
+    }
+}
+
+/** Chats kept ready besides the ones in use. */
+private const val KEEP_CHATS = 4
 
 /** How long a free model may stay silent before the next one is asked. */
 private const val SILENCE = 90_000L

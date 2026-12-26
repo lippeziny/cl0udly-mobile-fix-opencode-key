@@ -94,7 +94,8 @@ class EventHub(private val api: OpenCodeApi, private val runtime: RuntimeControl
 
     /** Waits when the app can't keep up (a long reply on a slow phone): dropped events left chats "working" for good. */
     private suspend fun dispatch(json: String) {
-        val o = runCatching { OcJson.parseToJsonElement(json) as? JsonObject }.getOrNull() ?: return
+        // cut like the chats themselves: a command's output or a picture of many megabytes also comes as an event
+        val o = runCatching { (if (json.length > 400_000) SlimJson(json.reader()).parse() else OcJson.parseToJsonElement(json)) as? JsonObject }.getOrNull() ?: return
         val payload = o.obj("payload") ?: o
         val type = payload.str("type") ?: return
         events.emit(Event(o.str("directory"), type, payload.obj("properties") ?: JsonObject(emptyMap())))

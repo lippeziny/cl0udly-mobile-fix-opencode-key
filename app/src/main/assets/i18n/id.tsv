@@ -151,7 +151,7 @@ Files the agent makes show as cards you can open or save to Downloads	File yang 
 First launch of the day	Peluncuran pertama hari ini
 Five more minutes…	Lima menit lagi…
 Fix	Perbaiki
-Flat panels and Inter, like the desktop app	Panel datar dan Inter, seperti aplikasi desktop
+Flat panels and typ0, like the desktop app	Panel datar dan typ0, seperti aplikasi desktop
 Forecast for today:	Prakiraan hari ini:
 For example: Researcher (reads the code and finds what to change), Coder (makes the change), Reviewer (checks it and runs the tests).	Misalnya: Peneliti (membaca kode dan menemukan yang harus diubah), Pembuat kode (membuat perubahan), Peninjau (memeriksa dan menjalankan pengujian).
 Fork	Fork
@@ -2297,7 +2297,7 @@ Find in chat	Cari di chat
 Nothing	Tidak ada
 Couldn't save the chat	Chat tidak bisa disimpan
 Chats, files and keys are kept on this phone. A message goes straight to the provider of the model you picked. We see none of it.	Chat, file, dan kunci disimpan di ponsel ini. Pesan langsung menuju penyedia model pilihanmu. Kami tidak melihat apa pun.
-cl0udly is free software under the GNU GPL, version 3 or later. It comes with no warranty. An unofficial client for OpenCode (MIT). It carries proot and libtalloc from the Termux packages (GPL-2.0, LGPL-3.0) and downloads Ubuntu Base 24.04 on the first run. The fonts Inter, Red Hat Display and JetBrains Mono are under the SIL Open Font License.	cl0udly adalah perangkat lunak bebas di bawah GNU GPL versi 3 atau lebih baru. Tanpa jaminan. Klien tidak resmi untuk OpenCode (MIT). Membawa proot dan libtalloc dari paket Termux (GPL-2.0, LGPL-3.0) dan mengunduh Ubuntu Base 24.04 saat pertama dijalankan. Font Inter, Red Hat Display, dan JetBrains Mono berlisensi SIL Open Font License.
+cl0udly is free software under the GNU GPL, version 3 or later. It comes with no warranty. An unofficial client for OpenCode (MIT). It carries proot and libtalloc from the Termux packages (GPL-2.0, LGPL-3.0) and downloads Ubuntu Base 24.04 on the first run. The fonts typ0, Source Serif 4 and JetBrains Mono are under the SIL Open Font License.	cl0udly adalah perangkat lunak bebas di bawah GNU GPL versi 3 atau lebih baru. Tanpa jaminan. Klien tidak resmi untuk OpenCode (MIT). Membawa proot dan libtalloc dari paket Termux (GPL-2.0, LGPL-3.0) dan mengunduh Ubuntu Base 24.04 saat pertama dijalankan. Font typ0, Source Serif 4, dan JetBrains Mono berlisensi SIL Open Font License.
 This phone can't open the picture	Ponsel ini tidak bisa membuka gambar itu
 OpenCode didn't start	OpenCode tidak mau berjalan
 Nothing on this phone can open it	Tidak ada aplikasi di ponsel ini yang bisa membukanya
@@ -2417,3 +2417,29 @@ Show another widget here	Tampilkan widget lain di sini
 Widget	Widget
 Open cl0udly	Buka cl0udly
 Your widgets	Widget Anda
+Time limit for commands	Batas waktu perintah
+The last reply is still stopping. Try again in a moment.	Balasan terakhir masih dihentikan. Coba lagi sebentar.
+The server refused the key	Server menolak kunci
+Android apps	Aplikasi Android
+The agent builds an APK right on the phone. Java and Google's Android API, about 400 MB	Agen membuat APK langsung di ponsel. Java dan API Android dari Google, sekitar 400 MB
+Phaser and three.js for 2D and 3D games that work offline, 2 MB	Phaser dan three.js untuk game 2D dan 3D yang jalan offline, 2 MB
+On mobile data your carrier may share one address between many people, and the cap counts all of them. On Wi-Fi it is often free again.	Di data seluler, operator bisa memakai satu alamat untuk banyak orang, dan batasnya menghitung semuanya. Di Wi-Fi sering kali tersedia lagi.
+Custom provider	Penyedia kustom
+Installed. Ask in a chat: make me an app	Terpasang. Minta di chat: buatkan aku aplikasi
+Already installed	Sudah terpasang
+Any OpenAI or Anthropic compatible API, Ollama, your own server	API apa pun yang kompatibel dengan OpenAI atau Anthropic, Ollama, server sendiri
+Time limit for one command. A command that hangs is stopped and the agent goes on.	Batas waktu untuk satu perintah. Perintah yang macet dihentikan dan agen lanjut bekerja.
+2 min	2 mnt
+10 min	10 mnt
+30 min	30 mnt
+It makes Android apps	Membuat aplikasi Android
+Install the kit in Settings, OpenCode, Local server, then describe an app or a game. The agent builds an APK right on the phone, and you install it. This is the first version of it	Pasang kit di Pengaturan, OpenCode, Server lokal, lalu jelaskan aplikasi atau gimnya. Agen membuat APK langsung di ponsel, dan kamu memasangnya. Ini versi pertamanya
+Long tasks use fewer tokens	Tugas panjang memakai lebih sedikit token
+Old command output is shortened before it is sent again. The chat itself keeps everything	Keluaran perintah lama dipersingkat sebelum dikirim lagi. Chat tetap menyimpan semuanya
+A time limit for commands	Batas waktu untuk perintah
+A command that hangs is stopped after 10 minutes, and the agent goes on. Change the limit in Settings, Sub-agents	Perintah yang macet dihentikan setelah 10 menit, dan agen melanjutkan. Ubah batasnya di Pengaturan, Sub-agen
+Providers with the Anthropic format	Penyedia dengan format Anthropic
+Custom provider in Providers now takes them too: paste the address and the key	Penyedia kustom kini juga menerimanya: tempel alamat dan kuncinya
+A typeface of our own	Huruf buatan kami sendiri
+typ0, drawn by us, in the whole app	typ0, digambar oleh kami, di seluruh aplikasi
+A crash after opening many chats, an error when you edited a message while the reply was still going, limits that disappeared on mobile data, a hint that ran under the microphone	Aplikasi tertutup setelah membuka banyak chat, galat saat mengedit pesan ketika balasan masih berjalan, batas yang hilang di data seluler, petunjuk yang masuk ke bawah mikrofon

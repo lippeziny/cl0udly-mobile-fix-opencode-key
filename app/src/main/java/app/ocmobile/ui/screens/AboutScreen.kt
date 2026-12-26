@@ -62,6 +62,7 @@ import app.ocmobile.ui.components.tap
 import app.ocmobile.ui.openLink
 import app.ocmobile.ui.theme.Ic
 import app.ocmobile.ui.theme.MarkFamily
+import app.ocmobile.ui.theme.MarkTracking
 import app.ocmobile.ui.theme.Mo
 import app.ocmobile.ui.theme.Oc
 import app.ocmobile.ui.theme.rememberMotionEnabled
@@ -143,7 +144,7 @@ fun AboutScreen(nav: Nav) {
             }
             SectionLabel("Licences")
             Txt(
-                "cl0udly is free software under the GNU GPL, version 3 or later. It comes with no warranty. An unofficial client for OpenCode (MIT). It carries proot and libtalloc from the Termux packages (GPL-2.0, LGPL-3.0) and downloads Ubuntu Base 24.04 on the first run. The fonts Inter, Red Hat Display and JetBrains Mono are under the SIL Open Font License.",
+                "cl0udly is free software under the GNU GPL, version 3 or later. It comes with no warranty. An unofficial client for OpenCode (MIT). It carries proot and libtalloc from the Termux packages (GPL-2.0, LGPL-3.0) and downloads Ubuntu Base 24.04 on the first run. The fonts typ0, Source Serif 4 and JetBrains Mono are under the SIL Open Font License.",
                 Modifier.padding(horizontal = 24.dp), size = 14.sp, color = c.textDim, lineHeight = 20.sp,
             )
             Pill("Copy details for a bug report", {
@@ -177,7 +178,7 @@ private fun BigName(modifier: Modifier = Modifier) {
                     alpha = k; translationY = (1f - k) * 14.dp.toPx()
                     if (ch == '0') { rotationY = coin.value; cameraDistance = 10f * density }
                 },
-                color = c.text, fontSize = 50.sp, lineHeight = 56.sp, fontFamily = MarkFamily, letterSpacing = (-0.03).em, maxLines = 1,
+                color = c.text, fontSize = 50.sp, lineHeight = 56.sp, fontFamily = MarkFamily, letterSpacing = MarkTracking.em, maxLines = 1,
             )
         }
     }
@@ -200,11 +201,11 @@ fun MadeByAlmost(modifier: Modifier = Modifier, onClick: () -> Unit) {
             .clip(Oc.pill).tap(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp).clearAndSetSemantics { contentDescription = "made by almost" }, // i18n-ignore
         horizontalArrangement = Arrangement.Center,
     ) {
-        Text("made by almos", color = c.text, fontSize = 17.sp, fontFamily = MarkFamily, letterSpacing = (-0.02).em) // i18n-ignore
+        Text("made by almos", color = c.text, fontSize = 17.sp, fontFamily = MarkFamily, letterSpacing = MarkTracking.em) // i18n-ignore
         Text(
             "t",
             Modifier.graphicsLayer { val k = t.value; alpha = (k * 1.4f).coerceIn(0f, 1f); translationY = -(1f - k) * 12.dp.toPx() },
-            color = c.text.copy(alpha = if (c.isDark) 0.4f else 0.32f), fontSize = 17.sp, fontFamily = MarkFamily, letterSpacing = (-0.02).em,
+            color = c.text.copy(alpha = if (c.isDark) 0.4f else 0.32f), fontSize = 17.sp, fontFamily = MarkFamily, letterSpacing = MarkTracking.em,
         )
     }
 }

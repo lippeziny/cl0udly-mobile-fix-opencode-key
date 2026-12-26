@@ -151,7 +151,7 @@ Files the agent makes show as cards you can open or save to Downloads	Os arquivo
 First launch of the day	Primeira abertura do dia
 Five more minutes…	Só mais cinco minutos…
 Fix	Corrigir
-Flat panels and Inter, like the desktop app	Painéis planos e Inter, como no app para desktop
+Flat panels and typ0, like the desktop app	Painéis planos e typ0, como no app para desktop
 Forecast for today:	Previsão do tempo:
 For example: Researcher (reads the code and finds what to change), Coder (makes the change), Reviewer (checks it and runs the tests).	Por exemplo: Pesquisador (lê o código e descobre o que mudar), Programador (faz a mudança), Revisor (verifica e executa os testes).
 Fork	Fork
@@ -2297,7 +2297,7 @@ Find in chat	Buscar no chat
 Nothing	Nada
 Couldn't save the chat	Não foi possível salvar o chat
 Chats, files and keys are kept on this phone. A message goes straight to the provider of the model you picked. We see none of it.	Chats, arquivos e chaves ficam neste celular. A mensagem vai direto ao provedor do modelo que você escolheu. Não vemos nada disso.
-cl0udly is free software under the GNU GPL, version 3 or later. It comes with no warranty. An unofficial client for OpenCode (MIT). It carries proot and libtalloc from the Termux packages (GPL-2.0, LGPL-3.0) and downloads Ubuntu Base 24.04 on the first run. The fonts Inter, Red Hat Display and JetBrains Mono are under the SIL Open Font License.	O cl0udly é software livre sob a GNU GPL, versão 3 ou posterior. Vem sem garantia. Cliente não oficial do OpenCode (MIT). Traz proot e libtalloc dos pacotes do Termux (GPL-2.0, LGPL-3.0) e baixa o Ubuntu Base 24.04 na primeira execução. As fontes Inter, Red Hat Display e JetBrains Mono estão sob a SIL Open Font License.
+cl0udly is free software under the GNU GPL, version 3 or later. It comes with no warranty. An unofficial client for OpenCode (MIT). It carries proot and libtalloc from the Termux packages (GPL-2.0, LGPL-3.0) and downloads Ubuntu Base 24.04 on the first run. The fonts typ0, Source Serif 4 and JetBrains Mono are under the SIL Open Font License.	O cl0udly é software livre sob a GNU GPL, versão 3 ou posterior. Vem sem garantia. Cliente não oficial do OpenCode (MIT). Traz proot e libtalloc dos pacotes do Termux (GPL-2.0, LGPL-3.0) e baixa o Ubuntu Base 24.04 na primeira execução. As fontes typ0, Source Serif 4 e JetBrains Mono estão sob a SIL Open Font License.
 This phone can't open the picture	Este celular não consegue abrir a imagem
 OpenCode didn't start	O OpenCode não iniciou
 Nothing on this phone can open it	Nada neste celular consegue abrir isso
@@ -2417,3 +2417,29 @@ Show another widget here	Mostrar outro widget aqui
 Widget	Widget
 Open cl0udly	Abrir o cl0udly
 Your widgets	Seus widgets
+Time limit for commands	Limite de tempo dos comandos
+The last reply is still stopping. Try again in a moment.	A última resposta ainda está parando. Tente de novo em instantes.
+The server refused the key	O servidor recusou a chave
+Android apps	Apps para Android
+The agent builds an APK right on the phone. Java and Google's Android API, about 400 MB	O agente cria um APK direto no celular. Java e a API do Android do Google, cerca de 400 MB
+Phaser and three.js for 2D and 3D games that work offline, 2 MB	Phaser e three.js para jogos 2D e 3D que funcionam offline, 2 MB
+On mobile data your carrier may share one address between many people, and the cap counts all of them. On Wi-Fi it is often free again.	Nos dados móveis, a operadora pode usar um só endereço para muita gente, e o limite conta todos. No Wi-Fi ele costuma estar livre de novo.
+Custom provider	Provedor personalizado
+Installed. Ask in a chat: make me an app	Instalado. Peça no chat: crie um app para mim
+Already installed	Já instalado
+Any OpenAI or Anthropic compatible API, Ollama, your own server	Qualquer API compatível com OpenAI ou Anthropic, Ollama, seu servidor
+Time limit for one command. A command that hangs is stopped and the agent goes on.	Limite de tempo por comando. Um comando travado é parado e o agente continua.
+2 min	2 min
+10 min	10 min
+30 min	30 min
+It makes Android apps	Cria apps para Android
+Install the kit in Settings, OpenCode, Local server, then describe an app or a game. The agent builds an APK right on the phone, and you install it. This is the first version of it	Instale o kit em Configurações, OpenCode, Servidor local e descreva um app ou jogo. O agente monta o APK no próprio celular, e você instala. Esta é a primeira versão
+Long tasks use fewer tokens	Tarefas longas gastam menos tokens
+Old command output is shortened before it is sent again. The chat itself keeps everything	A saída antiga dos comandos é encurtada antes de ser enviada de novo. O chat guarda tudo
+A time limit for commands	Limite de tempo para comandos
+A command that hangs is stopped after 10 minutes, and the agent goes on. Change the limit in Settings, Sub-agents	Um comando travado é interrompido após 10 minutos, e o agente continua. Mude o limite em Configurações, Subagentes
+Providers with the Anthropic format	Provedores com o formato da Anthropic
+Custom provider in Providers now takes them too: paste the address and the key	O provedor personalizado agora também os aceita: cole o endereço e a chave
+A typeface of our own	Uma fonte só nossa
+typ0, drawn by us, in the whole app	typ0, desenhada por nós, em todo o app
+A crash after opening many chats, an error when you edited a message while the reply was still going, limits that disappeared on mobile data, a hint that ran under the microphone	Uma falha após abrir muitos chats, um erro ao editar uma mensagem durante a resposta, limites que sumiam nos dados móveis, uma dica que ficava sob o microfone

@@ -40,8 +40,10 @@ class Look(
 
 private fun v(res: Int, w: Int) = Font(res, FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w)))
 
-/** Red Hat Display Bold: the cl0udly and almost wordmarks in the new design, Latin only (OFL). */
-val MarkFamily = FontFamily(Font(R.font.red_hat_display_bold, FontWeight.Bold))
+/** typ0 Display Bold: the cl0udly and almost wordmarks. */
+val MarkFamily = FontFamily(Font(R.font.typ0_display_bold, FontWeight.Bold))
+/** typ0 has its spacing drawn in; tighter than this the letters touch. */
+const val MarkTracking = -0.018
 /** JetBrains Mono for code (OFL). */
 val JetBrainsMono = FontFamily(v(R.font.jetbrains_mono, 400), v(R.font.jetbrains_mono, 500), v(R.font.jetbrains_mono, 600), v(R.font.jetbrains_mono, 700))
 

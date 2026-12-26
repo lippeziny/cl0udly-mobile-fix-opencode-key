@@ -107,7 +107,7 @@ object Storage {
 
     /** Folders whose children are listed one by one among the biggest folders. */
     private val SHELVES = setOf("chats", "projects", "Projects", "code")
-    private val NOT_YOURS = setOf(".cache", ".local", ".gradle", ".m2", ".cargo", ".npm", ".bun", ".opencode", ".config", "uploads")
+    private val NOT_YOURS = setOf(".cache", ".local", ".gradle", ".m2", ".cargo", ".npm", ".bun", ".opencode", ".config", ".cl0udly", "uploads")
 
     /**
      * One pass over every file under [rootfs]: a folder belongs to the part named for it, or to its parent's. It used
