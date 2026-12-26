@@ -62,6 +62,8 @@ jobs:
           version="${version:-0.0.3 beta-4}"
           slug="${version// /-}"
           cp app/build/outputs/apk/release/app-release.apk "dist/cl0udly-mobile-v${slug}.apk"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "slug=$slug" >> "$GITHUB_OUTPUT"
           ls -lh dist/
 
       - name: Upload APK artifact
@@ -72,16 +74,34 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish APK to Release
+      - name: Publish APK to versioned Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event_name == 'release' && github.event.release.tag_name || 'apk-latest' }}
-          prerelease: ${{ github.event_name != 'release' }}
+          tag_name: v${{ steps.stage.outputs.slug }}
+          name: cl0udly mobile v${{ steps.stage.outputs.version }}
+          prerelease: true
           make_latest: false
           files: dist/*.apk
           fail_on_unmatched_files: true
           body: |
-            APK Android do cl0udly mobile (base v0.0.4 beta-6) + funções do fork:
+            APK Android do cl0udly mobile (base v0.0.5 beta-1 do upstream) + funções do fork:
             - rotação de IP (WARP/proxy/Tor) para modelos grátis (Settings → New IP)
             - agente Jailbreak (ANON) do Mobile TK
-            Commit: `${{ github.sha }}` · Build: `#${{ github.run_number }}`
+            - correções: agente alterna entre todos (Jailbreak incluído), servidor não reinicia enquanto espera o modelo
+            Versão: `${{ steps.stage.outputs.version }}` · Commit: `${{ github.sha }}` · Build: `#${{ github.run_number }}`
+
+      - name: Publish APK to rolling Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-latest
+          name: apk-latest
+          prerelease: true
+          make_latest: false
+          files: dist/*.apk
+          fail_on_unmatched_files: true
+          body: |
+            APK Android do cl0udly mobile (base v0.0.5 beta-1 do upstream) + funções do fork:
+            - rotação de IP (WARP/proxy/Tor) para modelos grátis (Settings → New IP)
+            - agente Jailbreak (ANON) do Mobile TK
+            - correções: agente alterna entre todos (Jailbreak incluído), servidor não reinicia enquanto espera o modelo
+            Versão: `${{ steps.stage.outputs.version }}` · Commit: `${{ github.sha }}` · Build: `#${{ github.run_number }}`
