@@ -50,6 +50,14 @@ class Feature(val icon: ImageVector, val title: String, val text: String)
 object WhatsNewFeatures {
     val byVersion: Map<String, List<Feature>> by lazy {
         mapOf(
+            "0.0.5 beta-1" to listOf(
+                Feature(Ic.Phone, "It makes Android apps", "Install the kit in Settings, OpenCode, Local server, then describe an app or a game. The agent builds an APK right on the phone, and you install it. This is the first version of it"),
+                Feature(Ic.Chart, "Long tasks use fewer tokens", "Old command output is shortened before it is sent again. The chat itself keeps everything"),
+                Feature(Ic.Clock, "A time limit for commands", "A command that hangs is stopped after 10 minutes, and the agent goes on. Change the limit in Settings, Sub-agents"),
+                Feature(Ic.Key, "Providers with the Anthropic format", "Custom provider in Providers now takes them too: paste the address and the key"),
+                Feature(Ic.FontSize, "A typeface of our own", "typ0, drawn by us, in the whole app"),
+                Feature(Ic.Check, "Fixed", "A crash after opening many chats, an error when you edited a message while the reply was still going, limits that disappeared on mobile data, a hint that ran under the microphone"),
+            ),
             "0.0.4 beta-6" to listOf(
                 Feature(Ic.Sections, "Widgets for your home screen", "Say what you want to see there, and the agent makes it: a habit to tick off, the weather, days until something. One tap puts it on the home screen. They have settings, and come in packs"),
                 Feature(Ic.Wrench, "It fixes itself", "When a mistake in the settings, a broken file or a full phone stops the server, cl0udly finds the cause, repairs it and starts again. Your chats and files stay"),
