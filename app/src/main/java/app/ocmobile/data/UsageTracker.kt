@@ -121,10 +121,12 @@ class UsageTracker(
         officialAt = now
         Graph.scope.launch(Dispatchers.IO) {
             val auth = runCatching { OcJson.parseToJsonElement(Graph.paths.host("/root/.local/share/opencode/auth.json").readText()) as JsonObject }.getOrNull() ?: return@launch
+            // no answer (the phone just moved from Wi-Fi to mobile data, a site that is down) says nothing about the plan
+            var unanswered = false
             fun get(url: String, vararg headers: Pair<String, String>): JsonObject? = runCatching {
                 val req = okhttp3.Request.Builder().url(url).header("User-Agent", "cl0udly").apply { headers.forEach { (k, v) -> header(k, v) } }.build()
-                api.http.newCall(req).execute().use { if (it.isSuccessful) it.body?.string() else null }?.let { OcJson.parseToJsonElement(it) as? JsonObject }
-            }.getOrNull()
+                api.http.newCall(req).execute().use { if (it.code == 429 || it.code >= 500) unanswered = true; if (it.isSuccessful) it.body?.string() else null }?.let { OcJson.parseToJsonElement(it) as? JsonObject }
+            }.onFailure { unanswered = true }.getOrNull()
             fun iso(t: String?) = t?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
             val read = System.currentTimeMillis()
             val found = HashMap<String, Plan>()
@@ -162,10 +164,14 @@ class UsageTracker(
                 val reset = u.str("quota_reset_date")?.let { d -> runCatching { java.time.LocalDate.parse(d).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli() }.getOrNull() }
                 found["github-copilot"] = Plan("GitHub Copilot", "GitHub", mapOf("month" to ((100.0 - left).coerceIn(0.0, 100.0) to reset)), read) // i18n-ignore
             }
-            official = found
+            official = keepPlans(official, found, auth.keys, unanswered)
             snapshot.value = compute()
+            // asked again soon, instead of after the next reply
+            if (unanswered) { officialAt = 0L; if (retries++ < 5) { kotlinx.coroutines.delay(20_000); refreshOfficial() } } else retries = 0
         }
     }
+
+    private var retries = 0
 
     /** Whose limits to show: the provider of the model in use, unless providers were picked by hand. */
     private fun planProvider(): String = prefs.providerId.ifBlank { "opencode-go" }
@@ -189,7 +195,9 @@ class UsageTracker(
             val list = api.listSessions(limit = 500).filter { it.time.updated >= since }
             for (s in list) {
                 if ((backfilled[s.id] ?: 0) >= s.time.updated) continue
-                val msgs = runCatching { api.messages(s.id, s.directory, 1000) }.getOrNull() ?: continue
+                // read before: only what came since. The whole of a long chat again after each reconnect kept a slow
+                // phone's server busy and filled the app's memory
+                val msgs = runCatching { api.messages(s.id, s.directory, if (s.id in backfilled) 60 else 400) }.getOrNull() ?: continue
                 for (m in msgs) if (!m.info.isUser) {
                     record(
                         buildJsonObject {
@@ -287,6 +295,14 @@ class UsageTracker(
     }
 
     companion object {
+        /**
+         * The limits after a round of asking. They used to be replaced by whatever was answered, so one failed request
+         * (the switch to mobile data) wiped them off the screen: while sites don't answer, the last numbers of the
+         * plans still signed in stay.
+         */
+        internal fun <P> keepPlans(before: Map<String, P>, found: Map<String, P>, signedIn: Set<String>, unanswered: Boolean): Map<String, P> =
+            if (unanswered) before.filterKeys { it in signedIn } + found else found
+
         const val HOUR = 3_600_000L
         const val DAY = 24 * HOUR
     }

@@ -62,14 +62,14 @@ class ComposerShotsTest {
         Graph.usage = UsageTracker(a, Graph.api, Graph.prefs, Graph.events)
     }
 
-    private fun shot(name: String, text: String) {
+    private fun shot(name: String, text: String, offers: List<String> = emptyList()) {
         wire()
         val state = ComposerState().apply { input = androidx.compose.ui.text.input.TextFieldValue(text) }
         compose.setContent {
             OcTheme {
                 Column(Modifier.fillMaxWidth().background(Oc.c.bg)) {
-                    Spacer(Modifier.height(20.dp))
-                    ComposerHost(state, Nav(), busy = false, onSend = {}, onStop = {}, placeholder = "Ask Claude", onVoice = {})
+                    Spacer(Modifier.height(if (offers.isEmpty()) 20.dp else 60.dp))
+                    ComposerHost(state, Nav(), busy = false, onSend = {}, onStop = {}, placeholder = "Ask Claude", onVoice = {}, suggestions = offers)
                     Spacer(Modifier.height(20.dp))
                 }
             }
@@ -80,6 +80,11 @@ class ComposerShotsTest {
     }
 
     @Test fun idle() = shot("composer-idle", "")
+
+    /** The cloud's next step must stop before the mic, however long it is. */
+    @Test fun offerShort() = shot("composer-offer-short", "", listOf("Добавь тёмную тему"))
+    @Test fun offerLong() = shot("composer-offer-long", "", listOf("Добавь календарь в стиле macos"))
+    @Test fun offerLongest() = shot("composer-offer-longest", "", listOf("Добавь календарь в стиле macos с напоминаниями, неделями и праздниками по странам"))
 
     /** The install screen mid-way: the first stage done, the second running. */
     @Test fun setup() {

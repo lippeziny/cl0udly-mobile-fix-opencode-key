@@ -51,26 +51,66 @@ object CustomProviders {
     private fun JsonObject.long(vararg keys: String): Long =
         keys.firstNotNullOfOrNull { k -> (this[k] as? JsonPrimitive)?.content?.toDoubleOrNull()?.toLong()?.takeIf { it > 0 } } ?: 0
 
-    /** "http://host:11434" for Ollama becomes ".../v1"; a trailing slash goes. */
+    /**
+     * The address as OpenCode wants it. "http://host:11434" for Ollama becomes ".../v1"; a trailing slash goes, and so
+     * does the method when the whole address of a request was pasted. An Anthropic-style one is given the way Claude
+     * Code takes it, without the version (https://api.z.ai/api/anthropic), while OpenCode adds only "/messages" to it:
+     * without "/v1" every request went to a page that isn't there.
+     */
     fun normalize(kind: Kind, url: String): String {
         var u = url.trim().trimEnd('/')
         if (u.isNotEmpty() && !u.startsWith("http")) u = "http://$u"
-        if (kind == Kind.Ollama && !u.endsWith("/v1")) u += "/v1"
+        u = u.removeSuffix("/chat/completions").removeSuffix("/messages").trimEnd('/')
+        if (u.isNotEmpty() && kind != Kind.OpenAI && !VERSION.containsMatchIn(u)) u += "/v1"
         return u
+    }
+
+    private val VERSION = Regex("/v\\d+[a-z0-9]*$")
+
+    /**
+     * How an Anthropic-style server takes the key: Anthropic itself as x-api-key, many proxies and plans only as a
+     * Bearer token (ANTHROPIC_AUTH_TOKEN in Claude Code). A request for a single token tells; true: a Bearer token.
+     * An answer that is neither yes nor "wrong key" for both leaves the usual way. Throws what the server said when
+     * it refuses the key both ways.
+     */
+    suspend fun wantsBearer(base: String, key: String, model: String): Boolean = withContext(Dispatchers.IO) {
+        if (key.isBlank()) return@withContext false
+        fun ask(bearer: Boolean): Pair<Int, String> = runCatching {
+            val c = java.net.URL("$base/messages").openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 8000; c.readTimeout = 30000; c.requestMethod = "POST"; c.doOutput = true
+            c.setRequestProperty("content-type", "application/json"); c.setRequestProperty("anthropic-version", "2023-06-01")
+            if (bearer) c.setRequestProperty("Authorization", "Bearer $key") else c.setRequestProperty("x-api-key", key) // i18n-ignore
+            val body = buildJsonObject {
+                put("model", model); put("max_tokens", 1)
+                putJsonArray("messages") { add(buildJsonObject { put("role", "user"); put("content", "hi") }) }
+            }
+            c.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = c.responseCode
+            code to (if (code in 200..299) "" else c.errorStream?.bufferedReader()?.readText().orEmpty().take(200))
+        }.getOrDefault(0 to "")
+        val plain = ask(false)
+        if (plain.first != 401 && plain.first != 403) return@withContext false
+        val bearer = ask(true)
+        if (bearer.first == 401 || bearer.first == 403) error(I18n.t("The server refused the key") + ": " + plain.second.ifBlank { plain.first.toString() })
+        true
     }
 
     fun slug(name: String) = name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').ifBlank { "custom" }.take(32)
 
     /** Asks the server which models it has (GET /models); an empty list when it doesn't say. */
-    suspend fun fetchModels(kind: Kind, base: String, key: String): List<Model> = withContext(Dispatchers.IO) {
+    suspend fun fetchModels(kind: Kind, base: String, key: String, bearer: Boolean = false): List<Model> = withContext(Dispatchers.IO) {
         val c = java.net.URL("$base/models").openConnection() as java.net.HttpURLConnection
         c.connectTimeout = 8000; c.readTimeout = 15000
         if (key.isNotBlank()) {
-            if (kind == Kind.Anthropic) { c.setRequestProperty("x-api-key", key); c.setRequestProperty("anthropic-version", "2023-06-01") }
+            // both ways at once would be refused by Anthropic itself, so the second is tried only after a no
+            if (kind == Kind.Anthropic) { if (bearer) c.setRequestProperty("Authorization", "Bearer $key") else c.setRequestProperty("x-api-key", key); c.setRequestProperty("anthropic-version", "2023-06-01") } // i18n-ignore
             else c.setRequestProperty("Authorization", "Bearer $key") // i18n-ignore
         }
         val code = c.responseCode
         val body = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.readText().orEmpty()
+        if ((code == 401 || code == 403) && kind == Kind.Anthropic && !bearer && key.isNotBlank()) return@withContext fetchModels(kind, base, key, true)
+        // plenty of Anthropic-style servers have no list of models: that is no mistake, the names are typed in
+        if (code == 404 && kind == Kind.Anthropic) return@withContext emptyList()
         if (code !in 200..299) error("The server answered $code: " + body.take(200))
         val root = runCatching { Json.parseToJsonElement(body) }.getOrNull()
         val arr = (root as? JsonObject)?.get("data") as? JsonArray ?: (root as? JsonObject)?.get("models") as? JsonArray ?: root as? JsonArray ?: JsonArray(emptyList())
@@ -89,6 +129,7 @@ object CustomProviders {
 
     /** Writes the provider to the global config and makes it visible right away. */
     suspend fun save(id: String, name: String, kind: Kind, base: String, key: String, models: List<Model>, priced: Boolean = false) {
+        val bearer = kind == Kind.Anthropic && models.isNotEmpty() && wantsBearer(base, key, models.first().id)
         val disabled = disabledList().filter { it != id }
         Graph.api.patchGlobalConfig(buildJsonObject {
             putJsonArray("disabled_providers") { disabled.forEach { add(JsonPrimitive(it)) } }
@@ -100,6 +141,7 @@ object CustomProviders {
                         put("baseURL", base)
                         // Ollama and most local servers take any key; OpenCode wants one set
                         put("apiKey", key.ifBlank { "none" })
+                        if (bearer) putJsonObject("headers") { put("Authorization", "Bearer $key") } // i18n-ignore
                         put(MARK, kind.name)
                     }
                     putJsonObject("models") {
@@ -190,13 +232,17 @@ object CustomProviders {
         val patch = buildJsonObject {
             prov.forEach { (id, v) ->
                 val o = v as? JsonObject ?: return@forEach
-                if ((o["options"] as? JsonObject)?.get(MARK) == null) return@forEach
+                val opts = o["options"] as? JsonObject
+                if (opts?.get(MARK) == null) return@forEach
+                // an Anthropic-style address saved without its version by an earlier app: it never answered
+                val base = (opts["baseURL"] as? JsonPrimitive)?.content
+                val right = if ((opts[MARK] as? JsonPrimitive)?.content == Kind.Anthropic.name && base != null) normalize(Kind.Anthropic, base) else base
                 val models = (o["models"] as? JsonObject)?.filter { (mid, mv) ->
                     val m = mv as? JsonObject
                     (thinks(mid) && m?.get("reasoning") == null) || (sees(mid) && m?.get("modalities") == null) || m?.get("limit") == null
                 } ?: return@forEach
-                if (models.isEmpty()) return@forEach
-                putJsonObject(id) { putJsonObject("models") { models.forEach { (mid, mv) -> putJsonObject(mid) {
+                if (models.isEmpty() && right == base) return@forEach
+                putJsonObject(id) { if (right != base) putJsonObject("options") { put("baseURL", right) }; if (models.isNotEmpty()) putJsonObject("models") { models.forEach { (mid, mv) -> putJsonObject(mid) {
                     if (thinks(mid) && (mv as? JsonObject)?.get("reasoning") == null) put("reasoning", true)
                     if (sees(mid) && (mv as? JsonObject)?.get("modalities") == null) seeing()
                     if ((mv as? JsonObject)?.get("limit") == null) limit()
@@ -218,11 +264,17 @@ object CustomProviders {
      * own servers keep the key in the config, built-in providers in OpenCode's sign-ins.
      */
     suspend fun edit(id: String, base: String, key: String) {
-        val custom = isCustom(id, runCatching { Graph.api.config() }.getOrNull())
+        val cfg = runCatching { Graph.api.config() }.getOrNull()
+        val custom = isCustom(id, cfg)
+        val old = ((cfg?.get("provider") as? JsonObject)?.get(id) as? JsonObject)?.get("options") as? JsonObject
+        val kind = Kind.entries.firstOrNull { it.name == (old?.get(MARK) as? JsonPrimitive)?.content } ?: Kind.OpenAI
         if (base.isNotBlank() || custom && key.isNotBlank()) Graph.api.patchGlobalConfig(buildJsonObject {
             putJsonObject("provider") { putJsonObject(id) { putJsonObject("options") {
-                if (base.isNotBlank()) put("baseURL", base.trim().trimEnd('/').let { if (it.startsWith("http")) it else "http://$it" })
-                if (custom && key.isNotBlank()) put("apiKey", key.trim())
+                if (base.isNotBlank()) put("baseURL", normalize(kind, base))
+                if (custom && key.isNotBlank()) {
+                    put("apiKey", key.trim())
+                    if ((old?.get("headers") as? JsonObject)?.get("Authorization") != null) putJsonObject("headers") { put("Authorization", "Bearer " + key.trim()) } // i18n-ignore
+                }
             } } }
         })
         if (!custom && key.isNotBlank()) Graph.api.setApiKey(id, key.trim())

@@ -46,6 +46,12 @@ object Dns {
         if (runCatching { cm.registerDefaultNetworkCallback(cb) }.isSuccess) callback = cb
     }
 
+    /** Mobile data: carriers put many customers behind one address, so a cap counted by address is shared like a VPN's. */
+    fun onMobile(ctx: Context): Boolean {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return false
+        return runCatching { cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) == true }.getOrDefault(false)
+    }
+
     /** True while a VPN carries the traffic: free models are capped by address, and a VPN's address is shared. */
     fun onVpn(ctx: Context): Boolean {
         val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return false

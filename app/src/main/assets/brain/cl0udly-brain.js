@@ -9,6 +9,9 @@
 //    and the list of helper models with what each one costs;
 //  - before each request, tool results from earlier turns are shrunk to their head and tail (the stored
 //    chat keeps them whole): the model has already acted on them, so they don't cost tokens again;
+//  - inside one long task the same is done in steps: once the results pile up, all but the newest are shrunk at once,
+//    so a task of a hundred steps doesn't send everything it ever read again with each of them;
+//  - a command gets a time limit, the user's setting, whatever the model asked for;
 //  - OpenCode's own compaction is turned on with pruning of old tool output;
 //  - pictures the agent looked at don't pile up in the request (the newest stay), and text cut through the middle
 //    of an emoji is repaired: strict providers refuse such a request as "invalid JSON";
@@ -37,6 +40,7 @@ const STYLE = `## How to work
 - Never hand back work you have not checked. When something could not be checked, say exactly what and why.
 - Do not repeat a tool call with the same arguments. If a result did not help, change the approach.
 - Don't re-read a file you already read unless it changed; edit with the smallest unique snippet.
+- A command that never ends by itself (a dev server, a watcher) goes to the background with its output in a file: \`nohup cmd > /tmp/x.log 2>&1 &\`. Every command has a time limit; split longer work or run it in the background and look at the log.
 - Put independent tool calls in one step instead of one per step.
 - Long tool output is cut to its beginning and end; the full text is in the file named in the note. Read the part you need from it instead of running the command again.`
 
@@ -53,6 +57,39 @@ ${lines.join("\n")}`
 // how much of an old tool result stays in the request (head + tail); the newest turns stay whole
 const OLD_KEEP = 600
 const FRESH_TURNS = 2
+
+// Within the turn that runs now: every step sends all the results before it again, so their sum grows with the square
+// of the steps. Above PILE characters the older ones go down to head and tail and the newest PILE_KEEP stay whole.
+// In one go and for good: shrinking a little at each step would change the start of the request every time, and the
+// provider's cheap cached price is only for a start that stays the same.
+const PILE = 90_000
+const PILE_KEEP = 30_000
+
+function shrinkPile(msgs, from, shrunk, keep, pile, pileKeep) {
+  const live = []
+  for (let i = from; i < msgs.length; i++) for (const p of msgs[i]?.parts ?? []) {
+    const st = p?.type === "tool" ? p.state : null
+    if (p?.tool !== "skill" && st?.status === "completed" && typeof st.output === "string" && st.output.length > keep * 2 + 80) live.push(p)
+  }
+  const fresh = live.filter((p) => !shrunk.has(p.id))
+  if (pile > 0 && fresh.reduce((n, p) => n + p.state.output.length, 0) > pile) {
+    let size = 0
+    for (let i = fresh.length - 1; i >= 0; i--) {
+      size += fresh[i].state.output.length
+      if (size > pileKeep && i < fresh.length - 1) shrunk.add(fresh[i].id)
+    }
+  }
+  for (const p of live) if (shrunk.has(p.id)) p.state = { ...p.state, output: middleOut(p.state.output, keep, "an earlier result, run the call again if you need them") }
+}
+
+/** The limit for one command in ms; 0 leaves it to the model. */
+const COMMAND_MINUTES = 10
+function limitCommand(args, minutes) {
+  const max = Number(minutes ?? COMMAND_MINUTES) * 60_000
+  if (!(max > 0) || !args) return
+  const asked = Number(args.timeout)
+  args.timeout = asked > 0 ? Math.min(asked, max) : max
+}
 
 // Pictures travel inside the request as text. A task that looks at video frames sent every one of them again with
 // each step, until the provider cut the request off and called it broken. Past the limit the oldest go, down to
@@ -200,6 +237,7 @@ async function rememberTool() {
 export const Cl0udlyBrain = async ({ client } = {}) => {
   const calls = new Map() // sessionID -> Map(signature -> count)
   const dropped = new Map() // sessionID -> Set of pictures no longer sent
+  const shrunk = new Map() // sessionID -> Set of results of the running turn already cut
   const sizes = new Map() // sessionID -> characters in the last request
   const summing = new Set() // chats whose next request is the summary of a compaction
   const caps = new Map() // sessionID -> { chars, step }: after a refusal as too big
@@ -234,6 +272,10 @@ export const Cl0udlyBrain = async ({ client } = {}) => {
           p.state = { ...st, output: middleOut(st.output, keep, "an earlier result") }
         }
       }
+      if (s.shrinkOld !== false) {
+        if (!shrunk.has(id)) shrunk.set(id, new Set())
+        shrinkPile(msgs, from, shrunk.get(id), keep, Number(s.pile ?? PILE), Number(s.pileKeep ?? PILE_KEEP))
+      }
       if (!dropped.has(id)) dropped.set(id, new Set())
       const hard = cap ? 2 ** (cap.step * 2) : 1 // a quarter of the pictures after each refusal
       trimPictures(msgs, dropped.get(id), Math.floor(Number(s.images ?? IMAGES) / hard), Number(s.imageChars ?? IMAGE_CHARS) / hard)
@@ -261,6 +303,7 @@ export const Cl0udlyBrain = async ({ client } = {}) => {
     },
 
     "tool.execute.before": async (input, output) => {
+      if (input?.tool === "bash" || input?.tool === "shell") return limitCommand(output?.args, settings().commandMinutes)
       if (input?.tool !== "task" || !output?.args || settings().teamContext === false) return
       try {
         const ctx = await teamContext(client, input.sessionID)
@@ -284,6 +327,10 @@ export const Cl0udlyBrain = async ({ client } = {}) => {
       if (n === 3 || n === 5 || n === 8)
         note += `\n\n[cl0udly] This is call number ${n} of ${input.tool} with exactly these arguments. Look at the earlier results and change the approach, or finish with what you have.`
 
+      // OpenCode advises a larger timeout then, which the user's limit doesn't give
+      if ((input.tool === "bash" || input.tool === "shell") && Number(s.commandMinutes ?? COMMAND_MINUTES) > 0 && output.output.slice(-600).includes("exceeding timeout"))
+        note += `\n\n[cl0udly] The user limits one command to ${Number(s.commandMinutes ?? COMMAND_MINUTES)} min, a larger timeout won't help. If it needs longer, run it in the background with its output in a file and look at the file.`
+
       // a long result: head and tail stay, the whole text goes to a file
       const limit = Number(s.pruneChars ?? 8000)
       const text = output.output
@@ -304,7 +351,7 @@ export const Cl0udlyBrain = async ({ client } = {}) => {
     event: async ({ event }) => {
       // a new message from the user starts the loop count over
       if (event?.type === "message.updated" && event.properties?.info?.role === "user") calls.delete(event.properties.info.sessionID)
-      if (event?.type === "session.deleted") for (const m of [calls, dropped, sizes, caps, summing]) m.delete(event.properties?.info?.id)
+      if (event?.type === "session.deleted") for (const m of [calls, dropped, shrunk, sizes, caps, summing]) m.delete(event.properties?.info?.id)
       // refused as too big: this chat's next requests are smaller, down to a floor, until it is compacted
       if (event?.type === "session.error" && refusedAsTooBig(event.properties?.error)) {
         const id = event.properties?.sessionID

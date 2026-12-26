@@ -197,6 +197,7 @@ class Prefs(ctx: Context) {
     var teamMax by str("team_max", "3")                 // auto: the most helpers allowed
     var teamAlways by str("team_always", "")            // provider/model per line: helpers that never ask first
     var brainStyle by bool("brain_style", true)         // brief replies, every step checked (cl0udly-brain plugin)
+    var commandMinutes by str("command_minutes", "10")  // the longest one command may run, in minutes; 0 leaves it to the model
     var brainPrune by str("brain_prune", "8000")       // tool output cut to head and tail above this many characters; 0 keeps it
     var updateAuto by bool("update_auto", true)          // check GitHub releases on launch
     var autoResume by bool("auto_resume", true)           // a task cut off by a stopped server continues by itself

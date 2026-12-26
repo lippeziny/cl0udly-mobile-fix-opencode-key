@@ -402,7 +402,7 @@ private fun AlmostIntro(t: Float, exit: Float) {
                         ch.toString(),
                         Modifier.graphicsLayer { alpha = k; translationY = (1f - k) * 12.dp.toPx() },
                         color = lerp(c.border, ink, k), fontSize = 40.sp, fontFamily = app.ocmobile.ui.theme.MarkFamily,
-                        letterSpacing = (-0.03).em,
+                        letterSpacing = app.ocmobile.ui.theme.MarkTracking.em,
                     )
                 }
             }

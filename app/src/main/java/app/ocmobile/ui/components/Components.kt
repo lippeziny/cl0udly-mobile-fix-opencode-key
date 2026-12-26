@@ -119,14 +119,13 @@ fun Txt(
         fontFamily = family ?: Oc.body, maxLines = maxLines,
         overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis,
         textAlign = align, lineHeight = lineHeight,
-        // Inter's own "dynamic metrics": tighter the bigger it gets (-0.013em at 17, -0.022em at 32), which is
-        // what makes the Claude and ChatGPT apps read dense and calm instead of airy
-        letterSpacing = if (size.isSp && Oc.almost && (family == null || family == Oc.body)) interTracking(size.value).em else TextUnit.Unspecified,
+        // the bigger the text, the closer the letters
+        letterSpacing = if (size.isSp && Oc.almost && (family == null || family == Oc.body)) sansTracking(size.value).em else TextUnit.Unspecified,
     )
 }
 
-/** Inter's tracking for a size in sp, from its designers' formula a + b·e^(c·size). */
-fun interTracking(sp: Float): Float = (-0.0223f + 0.185f * kotlin.math.exp(-0.1745f * sp))
+/** typ0's tracking for a size in sp: none for text, up to -0.018em for large headings, never tighter. */
+fun sansTracking(sp: Float): Float = -(0.0009f * (sp - 15f)).coerceIn(0f, 0.018f)
 
 /** Serif heading. */
 @Composable

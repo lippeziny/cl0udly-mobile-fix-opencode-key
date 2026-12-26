@@ -53,6 +53,9 @@ import app.ocmobile.ui.theme.Oc
 import app.ocmobile.ui.theme.screenBackdrop
 import kotlinx.coroutines.launch
 
+/** Minutes one command may run; "0" is no limit of ours. */
+val COMMAND_LIMITS = listOf("2" to "2 min", "10" to "10 min", "30" to "30 min", "0" to "No limit")
+
 /**
  * "Team": off, your own team (name, role and model for each) or automatic
  * (a set of models and a cap, the main agent decides the rest). Changes go straight into the OpenCode config.
@@ -76,6 +79,9 @@ fun TeamScreen(nav: Nav) {
                 var prune by remember { mutableStateOf(prefs.brainPrune) }
                 Txt("Long tool output is cut to its beginning and end; the whole text goes to a file it reads in parts.", Modifier.padding(start = 4.dp, bottom = 8.dp), size = 13.sp, color = c.textDim, lineHeight = 18.sp)
                 Segmented(listOf("0" to "Keep", "8000" to "8k", "12000" to "12k", "20000" to "20k"), prune, { prune = it; prefs.brainPrune = it; app.ocmobile.data.Brain.writeSettings() })
+                var minutes by remember { mutableStateOf(prefs.commandMinutes) }
+                Txt("Time limit for one command. A command that hangs is stopped and the agent goes on.", Modifier.padding(start = 4.dp, top = 18.dp, bottom = 8.dp), size = 13.sp, color = c.textDim, lineHeight = 18.sp)
+                Segmented(COMMAND_LIMITS, minutes, { minutes = it; prefs.commandMinutes = it; app.ocmobile.data.Brain.writeSettings() })
             }
         }
     }

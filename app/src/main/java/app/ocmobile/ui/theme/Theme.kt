@@ -109,11 +109,21 @@ val TerminalLight = OcColors(
     userBubble = Color(0xFFF3F3F3), codeBg = Color(0xFFF3F3F3), scrim = Color(0x66000000),
 )
 
-val InterFamily = FontFamily(
-    Font(R.font.inter_regular, FontWeight.Normal),
-    Font(R.font.inter_medium, FontWeight.Medium),
-    Font(R.font.inter_semibold, FontWeight.SemiBold),
-    Font(R.font.inter_semibold, FontWeight.Bold),
+/** typ0, the almost typeface (OFL, github.com/mistqkw/typ0): the calmer cut, for text, buttons and lists. */
+val SansFamily = FontFamily(
+    Font(R.font.typ0_regular, FontWeight.Normal),
+    Font(R.font.typ0_medium, FontWeight.Medium),
+    Font(R.font.typ0_bold, FontWeight.SemiBold),
+    Font(R.font.typ0_bold, FontWeight.Bold),
+)
+/** typ0 is drawn smaller in its square than Inter was (lowercase 0.49em against 0.55em), so text is set a little larger. */
+private const val TYP0_SIZE = 1.03f
+/** typ0 Display: names and large headings. */
+val DisplayFamily = FontFamily(
+    Font(R.font.typ0_display_regular, FontWeight.Normal),
+    Font(R.font.typ0_display_medium, FontWeight.Medium),
+    Font(R.font.typ0_display_bold, FontWeight.SemiBold),
+    Font(R.font.typ0_display_bold, FontWeight.Bold),
 )
 
 /** Serif for replies and headings in the Claude edition: Source Serif 4 (OFL), the closest to Claude's font. */
@@ -145,18 +155,18 @@ object Oc {
     val heading: FontFamily
         @Composable @ReadOnlyComposable get() = when (Graph.prefs.edition) {
             "terminal" -> FontFamily.Monospace
-            "desktop", "chatgpt", "kimi", "cloud" -> InterFamily
+            "desktop", "chatgpt", "kimi", "cloud" -> DisplayFamily
             else -> if (Graph.prefs.fontStyle == "default") SerifDisplay else FontFamily.Default
         }
     val body: FontFamily
         @Composable @ReadOnlyComposable get() = when (Graph.prefs.edition) {
             "terminal" -> FontFamily.Monospace
-            else -> if (Graph.prefs.fontStyle == "default" || Graph.prefs.edition != "claude") InterFamily else FontFamily.Default
+            else -> if (Graph.prefs.fontStyle == "default" || Graph.prefs.edition != "claude") SansFamily else FontFamily.Default
         }
     /** Reply font: the one picked in settings, else serif in Claude. */
     val reply: FontFamily
         @Composable @ReadOnlyComposable get() = when (Graph.prefs.replyFont) {
-            "sans" -> InterFamily
+            "sans" -> SansFamily
             "serif" -> SerifFamily
             "mono" -> JetBrainsMono
             else -> lookReply
@@ -224,7 +234,7 @@ fun OcTheme(content: @Composable () -> Unit) {
     val look = Looks.of(Graph.prefs.edition)
     val colors = (if (dark) look.dark else look.light).tuned(Graph.prefs.amoled, Graph.prefs.accentColor)
     // Claude's fonts are noticeably smaller than my originals: a base factor of 0.88 taken from phone screenshots.
-    val scale = when (Graph.prefs.textSize) { "smaller" -> 0.72f; "small" -> 0.8f; "large" -> 1f; "larger" -> 1.12f; "largest" -> 1.25f; else -> 0.88f }
+    val scale = when (Graph.prefs.textSize) { "smaller" -> 0.72f; "small" -> 0.8f; "large" -> 1f; "larger" -> 1.12f; "largest" -> 1.25f; else -> 0.88f } * if (Graph.prefs.edition == "terminal") 1f else TYP0_SIZE
     val ui = (Graph.prefs.uiScale.toFloatOrNull() ?: 100f) / 100f
     val d = LocalDensity.current
     // laid out at the phone's own density, the one it came with, as the Claude app is: a bigger Display size in

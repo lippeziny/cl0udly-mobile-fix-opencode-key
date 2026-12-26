@@ -35,6 +35,7 @@
     <application
         android:name=".OcApp"
         android:allowBackup="true"
+        android:largeHeap="true"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:extractNativeLibs="true"

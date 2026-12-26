@@ -10,10 +10,11 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import app.ocmobile.ui.theme.MarkFamily
+import app.ocmobile.ui.theme.MarkTracking
 import app.ocmobile.ui.theme.Oc
 
 /**
- * A wordmark in the almost manner: Red Hat Display Bold, lowercase, tight, the last letter pale, as if
+ * A wordmark in the almost manner: typ0 Display Bold, lowercase, tight, the last letter pale, as if
  * the word were almost written.
  */
 @Composable
@@ -23,7 +24,7 @@ fun Mark(word: String, size: TextUnit, modifier: Modifier = Modifier, ink: Color
             append(word.dropLast(1))
             withStyle(SpanStyle(color = faint)) { append(word.takeLast(1)) }
         },
-        modifier, color = ink, fontSize = size, fontFamily = MarkFamily, letterSpacing = (-0.03).em, maxLines = 1,
+        modifier, color = ink, fontSize = size, fontFamily = MarkFamily, letterSpacing = MarkTracking.em, maxLines = 1,
     )
 }
 

@@ -1,6 +1,7 @@
 package app.ocmobile.runtime
 
 import app.ocmobile.BuildConfig
+import app.ocmobile.data.Kits
 import app.ocmobile.data.I18n
 import app.ocmobile.data.Vault
 import app.ocmobile.data.Brain
@@ -262,6 +263,7 @@ class RuntimeController(
             paths.host(CHAT_DIR).mkdirs()
             paths.host(RELOAD).parentFile?.mkdirs()
             Brain.install()
+            Kits.install()
             Brain.skipNpm()
             PhoneBridge.seedConfig()
             Jailbreak.install()
@@ -591,6 +593,13 @@ class RuntimeController(
             Toolbox.forget()
             if (it == 0) { if (compilers) prefs.compilersUpdated = System.currentTimeMillis() else prefs.devToolsUpdated = System.currentTimeMillis() }
         }
+    }
+
+    /** Downloads what a kit needs; safe to run again after a cut-off download. */
+    suspend fun installKit(k: Kits.Kit, onLine: (String) -> Unit): Int {
+        Storage.slimApt(paths)
+        Kits.install()
+        return runGuest(listOf("/bin/bash", "-lc", "bash ${Kits.DIR}/${k.script}"), timeoutSec = 3600, onLine = onLine).also { Toolbox.forget() }
     }
 
     fun resetRuntime() {

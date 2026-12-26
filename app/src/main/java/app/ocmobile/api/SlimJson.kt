@@ -18,7 +18,7 @@ class SlimJson(
     reader: Reader,
     private val text: Int = 400_000,
     private val picture: Int = 3_000_000,
-    private var budget: Long = 40_000_000,
+    private var budget: Long = 16_000_000,
 ) {
     private val r = reader
     // its own buffer: a synchronized read() per char made a 100 MB answer take seconds

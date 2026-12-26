@@ -65,7 +65,7 @@ fun CustomProviderSheet(pollinations: Boolean, onDone: () -> Unit) {
     var looked by remember { mutableStateOf(false) }
     val base = if (pollinations) CustomProviders.POLLINATIONS_BASE else CustomProviders.normalize(kind, url)
 
-    OcSheet(onDone, if (pollinations) "Pollinations key" else "Your own server", skipHalf = false) {
+    OcSheet(onDone, if (pollinations) "Pollinations key" else "Custom provider", skipHalf = false) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 28.dp).heightIn(max = 640.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (pollinations) {
                 Txt("Without a key Pollinations now takes only short prompts, shorter than OpenCode's own. With a key from enter.pollinations.ai it works again; requests are paid from your Pollinations balance.", size = 15.sp, color = c.textDim, lineHeight = 21.sp)
@@ -74,7 +74,7 @@ fun CustomProviderSheet(pollinations: Boolean, onDone: () -> Unit) {
                 Segmented(Kind.entries.map { it.name to it.title.substringBefore('-') }, kind.name, { kind = Kind.valueOf(it); looked = false; found.clear() })
                 Txt(kind.hint, size = 14.sp, color = c.textDim)
                 OcTextField(name, { name = it }, placeholder = "Name, e.g. Home server")
-                OcTextField(url, { url = it; looked = false }, placeholder = if (kind == Kind.Ollama) "192.168.1.20:11434" else "https://my-server.example/v1", mono = true)
+                OcTextField(url, { url = it; looked = false }, placeholder = when (kind) { Kind.Ollama -> "192.168.1.20:11434"; Kind.Anthropic -> "https://my-server.example/anthropic"; else -> "https://my-server.example/v1" }, mono = true)
             }
             OcTextField(key, { key = it; looked = false }, placeholder = if (pollinations) "sk_…" else "API key (leave empty if none)", password = true, mono = true)
             Pill(if (busy) "Asking the server…" else "Find models", {
