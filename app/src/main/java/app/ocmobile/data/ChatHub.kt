@@ -13,6 +13,7 @@ import app.ocmobile.api.obj
 import app.ocmobile.api.parsePermission
 import app.ocmobile.api.parseQuestion
 import app.ocmobile.api.str
+import app.ocmobile.runtime.Egress
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.drop
@@ -392,7 +393,9 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
                 if (t == "retry" && st != null) {
                     val a = st.obj("action")
                     retries.update { it + (id to RetryInfo(st.str("message") ?: "Retrying…", a?.str("label"), a?.str("link"), a?.str("title"), st.str("next")?.toLongOrNull())) }
-                    if (Limits.leave(st.str("message").orEmpty(), st.str("attempt")?.toIntOrNull() ?: 1)) hop(id)
+                    if (Limits.leave(st.str("message").orEmpty(), st.str("attempt")?.toIntOrNull() ?: 1)) {
+                        if (!rotateAndRetry(id)) hop(id)
+                    }
                     // a 429 from Copilot is retried by OpenCode rather than failed
                     if (st.str("message")?.contains(ToolCallFix.COPILOT_CAPPED) == true && prefs.providerId == FreeModels.COPILOT_ID)
                         fallToFree(id, FreeModels.COPILOT_ID, "Copilot") // i18n-ignore
@@ -425,10 +428,12 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
                 if (cut != null && msg != null && isCutOff(msg) && autoContinue(cut)) { toasts.tryEmit(I18n.t("The provider cut the reply off, continuing")); return }
                 if (cut != null && cut in compacting) return
                 if (cut != null && msg != null && all.value[cut]?.parentID.isNullOrBlank() && isTooBig(msg) && shrinkAndGoOn(cut)) { toasts.tryEmit(I18n.t("The request got too big. Shortening the chat and going on")); return }
-                if (msg != null) toasts.tryEmit(readable(msg))
                 // Copilot's month is used up: carry on with the model that needs no account
                 val sid = p.str("sessionID")
-                if (sid != null && msg?.contains(ToolCallFix.COPILOT_CAPPED) == true && prefs.providerId == FreeModels.COPILOT_ID)
+                // a free model's limit: with egress rotation on, the message goes again over a new exit IP
+                val rotated = if (sid != null && msg != null && Limits.isLimit(p.obj("error")?.str("name"), msg)) rotateAndRetry(sid) else false
+                if (msg != null && !rotated) toasts.tryEmit(readable(msg))
+                if (!rotated && sid != null && msg?.contains(ToolCallFix.COPILOT_CAPPED) == true && prefs.providerId == FreeModels.COPILOT_ID)
                     fallToFree(sid, FreeModels.COPILOT_ID, "Copilot")
                 if (foreground) {
                     // a double knock for a failed reply, unlike the single tick of a finished one
@@ -508,7 +513,7 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
     suspend fun send(ctx: Context, sessionId: String, text: String, atts: List<Attachment>, keepParts: List<JsonObject> = emptyList(), internal: Boolean = false) {
         // a new message makes an undo final (OpenCode drops the reverted messages then)
         Rewind.undone.remove(sessionId)
-        if (!internal) { resent.remove(sessionId); ChatModels.sent(sessionId); continued.remove(sessionId); shrunk.remove(sessionId); resumed.remove(sessionId); hopped.remove(sessionId) }
+        if (!internal) { resent.remove(sessionId); ChatModels.sent(sessionId); continued.remove(sessionId); shrunk.remove(sessionId); resumed.remove(sessionId); hopped.remove(sessionId); rotateTried.remove(sessionId) }
         val typed = text
         stalled.update { it - sessionId }
         lastError.remove(sessionId)
@@ -812,6 +817,67 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
         if (sent != null && (c.messages.lastOrNull { it.info.isUser }?.info?.time?.created ?: 0) > sent + 5_000) return
         val said = c.messages.filter { !it.info.isUser }.drop(repliesBefore).any { m -> m.parts.any { it.type == "tool" || it.text.isNotBlank() } }
         if (!said) hop(id)
+    }
+
+    /** Exit-IP rotation from opencode-infinite: one rotation at a time, three per chat message, a burst cap. */
+    private val rotating = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val rotateTried = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val rotateTimes = java.util.concurrent.ConcurrentLinkedDeque<Long>()
+
+    /**
+     * A free model hit its limit: when the exit route is on (Settings → New IP) the route is swapped for a fresh
+     * exit IP and the message is sent again on the same model, so a used-up daily allowance does not end the work.
+     * False when rotation is off, spent for this message, or the model choice is not a free OpenCode one: the
+     * caller then hops to another free model as before.
+     */
+    private fun rotateAndRetry(id: String): Boolean {
+        if (prefs.egressPreset == "off" || !prefs.egressAuto) return false
+        val cur = prefs.providerId + "/" + prefs.modelId
+        if (prefs.providerId != "opencode" || Team.cost(cur) != "free") return false
+        if (all.value[id]?.parentID?.isNotBlank() == true || MegaSearch.isMega(id)) return false
+        if (!rotating.compareAndSet(false, true)) return true
+        val n = rotateTried[id] ?: 0
+        if (n >= 3) { rotating.set(false); return false }
+        val now = System.currentTimeMillis()
+        while (true) {
+            val t = rotateTimes.peekFirst() ?: break
+            if (now - t > 10 * 60_000L) rotateTimes.pollFirst() else break
+        }
+        if (rotateTimes.size >= 12) { rotating.set(false); return false }
+        rotateTried[id] = n + 1
+        switching = true
+        Graph.scope.launch {
+            var fellBack = false
+            try {
+                val ok = Egress.rotate()
+                if (!ok) {
+                    toasts.tryEmit("Could not get a new IP, trying another model")
+                    fellBack = true
+                    return@launch
+                }
+                rotateTimes.addLast(System.currentTimeMillis())
+                val ip = Egress.state.value.ip
+                toasts.tryEmit(if (ip.isNotBlank()) "New IP $ip — trying again" else "New IP — trying again")
+                val list = chats[id]?.messages ?: return@launch
+                val at = list.indexOfLast { it.info.isUser }
+                val last = list.getOrNull(at) ?: return@launch
+                // the chat still runs on a model you have already switched away from: your choice wins
+                last.info.modelName?.let { if (it != prefs.modelId) return@launch }
+                val text = last.parts.filter { it.type == "text" && it.raw.str("synthetic") != "true" }.joinToString("\n") { it.text }
+                val worked = list.drop(at + 1).any { m -> m.parts.any { it.type == "tool" || it.type == "text" && it.text.isNotBlank() } }
+                if (worked || text.isBlank()) {
+                    abortAndWait(id, session(id)?.directory)
+                    send(Graph.app, id, I18n.t("Continue from where you stopped."), emptyList(), internal = true)
+                } else edit(Graph.app, id, last, text, emptyList(), internal = true)
+            } catch (e: Exception) {
+                toasts.tryEmit(e.message ?: "Could not rotate the IP")
+            } finally {
+                switching = false
+                rotating.set(false)
+                if (fellBack) hop(id)
+            }
+        }
+        return true
     }
 
     /**

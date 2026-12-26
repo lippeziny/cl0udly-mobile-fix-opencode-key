@@ -354,4 +354,10 @@ class Prefs(ctx: Context) {
     fun getDir(deviceId: String): String? = sp.getString("dir_$deviceId", null)
 
     val hasModel get() = providerId.isNotBlank() && modelId.isNotBlank()
+
+    /** Exit route for the server's traffic: "off", "warp", "proxy" or "tor". */
+    var egressPreset by str("egress_preset", "off")
+
+    /** Swap the exit IP by itself when a free model hits its limit. */
+    var egressAuto by bool("egress_auto", true)
 }

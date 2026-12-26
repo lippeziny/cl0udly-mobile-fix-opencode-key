@@ -973,6 +973,16 @@ private fun LimitCard(message: String, sessionId: String) {
         "Free models have their own daily allowance on OpenCode's side. Another model usually still works, and this one comes back later.",
         app.ocmobile.ui.components.Tone.Wait, details = message,
         actions = {
+            if (Graph.prefs.egressPreset != "off") app.ocmobile.ui.components.NoticeButton("New IP and try again", {
+                val last = Graph.chats.chat(sessionId).messages.lastOrNull { it.info.isUser }
+                val text = last?.parts?.filter { it.type == "text" && it.raw["synthetic"]?.toString() != "true" }?.joinToString("\n") { it.text }.orEmpty()
+                Graph.scope.launch {
+                    val ok = runCatching { app.ocmobile.runtime.Egress.rotate() }.getOrDefault(false)
+                    if (ok && text.isNotBlank()) runCatching { Graph.chats.send(ctx, sessionId, text, emptyList()) }
+                        .onFailure { Graph.chats.toasts.tryEmit(it.message ?: "Could not send again") }
+                    else if (!ok) Graph.chats.toasts.tryEmit("Could not get a new IP")
+                }
+            }, primary = next == null)
             if (next != null) app.ocmobile.ui.components.NoticeButton("Go on with ${next.third}", {
                 val p = Graph.prefs
                 p.providerId = next.first; p.modelId = next.second; p.variant = ""

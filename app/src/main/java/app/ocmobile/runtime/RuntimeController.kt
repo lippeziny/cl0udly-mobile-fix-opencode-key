@@ -266,6 +266,8 @@ class RuntimeController(
             var cameUp = false
             medic.starting()
             val said = java.util.Collections.synchronizedList(ArrayList<String>())
+            // exit-IP rotation (opencode-infinite): when a route is selected, its local proxy goes into the server
+            val egressEnv = runCatching { Egress.prepareForServer() }.getOrDefault(emptyMap())
             val cmd = proot.build(
                 listOf(OC_BIN, "serve", "--hostname", "127.0.0.1", "--port", prefs.serverPort),
                 // the chats' folder: what the app asks without naming one loads once, together with the chats, not twice
@@ -280,7 +282,7 @@ class RuntimeController(
                     "OPENCODE_DISABLE_LSP_DOWNLOAD" to "true",
                     // two minutes by default: on a phone unpacking an app or a build takes longer and was cut off midway
                     "OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS" to "900000",
-                ),
+                ) + egressEnv,
             )
             val pb = ProcessBuilder(cmd).redirectErrorStream(true)
             pb.environment().putAll(proot.env())

@@ -83,6 +83,7 @@ fun SettingsScreen(nav: Nav, onMenu: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val rt by Graph.runtime.state.collectAsState()
+    val eg by app.ocmobile.runtime.Egress.state.collectAsState()
     val providers by Graph.catalog.providers.collectAsState()
     var dialog by remember { mutableStateOf<String?>(null) }
     var modelSheet by remember { mutableStateOf(false) }
@@ -162,6 +163,12 @@ fun SettingsScreen(nav: Nav, onMenu: () -> Unit) {
                 SettingsRow("Phone tools", subtitle = if (prefs.phoneTools) "OpenCode can act on this phone" else "Off", icon = Ic.Phone, onClick = { nav.push(Route.PhoneTools) })
                 SettingsRow("Connectors", subtitle = "MCP servers", icon = Ic.Puzzle, onClick = { nav.push(Route.Connectors) })
                 SettingsRow("OpenCode", subtitle = serverText, icon = Ic.Terminal, onClick = { nav.push(Route.OcSettings) })
+                SettingsRow("New IP", subtitle = when {
+                    prefs.egressPreset == "off" -> "Off"
+                    eg.ip.isNotBlank() -> listOfNotNull(eg.ip, eg.loc.takeIf { it.isNotBlank() }, mapOf("warp" to "WARP", "proxy" to "Proxy", "tor" to "Tor")[prefs.egressPreset]).joinToString(" · ")
+                    eg.busy || eg.phase == "starting" -> "Working…"
+                    else -> "On"
+                }, icon = Ic.Globe, onClick = { nav.push(Route.Egress) })
                 if (Graph.paths.localSupported && !Graph.devices.isRemote) SettingsRow("Storage", subtitle = "What takes space, and clearing it", icon = Ic.Drive, onClick = { nav.push(Route.Storage) })
                 // the Enter key opens in its own small window: three choices, the current one ticked
                 val enterMode = enterKeyModeFromPref(prefs.enterKeyModeValue)

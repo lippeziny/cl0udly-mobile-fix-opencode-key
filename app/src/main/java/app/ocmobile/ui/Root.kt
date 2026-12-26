@@ -77,6 +77,7 @@ import app.ocmobile.ui.components.Ico
 import app.ocmobile.ui.components.Txt
 import app.ocmobile.ui.screens.CapabilitiesScreen
 import app.ocmobile.ui.screens.OcSettingsScreen
+import app.ocmobile.ui.screens.EgressScreen
 import app.ocmobile.ui.screens.AppearanceScreen
 import app.ocmobile.ui.screens.AboutScreen
 import app.ocmobile.ui.screens.AgentsScreen
@@ -605,6 +606,7 @@ private fun RouteContent(r: Route, nav: Nav, open: () -> Unit) {
         Route.OcSettings -> OcSettingsScreen(nav)
         Route.Storage -> app.ocmobile.ui.screens.StorageScreen(nav)
         Route.Terminal -> app.ocmobile.ui.screens.TerminalScreen(nav)
+        Route.Egress -> EgressScreen(nav)
         is Route.Files -> app.ocmobile.ui.screens.FilesScreen(r.path, nav)
         Route.Appearance -> AppearanceScreen(nav)
         Route.SideMenu -> app.ocmobile.ui.screens.SideMenuScreen(nav)
