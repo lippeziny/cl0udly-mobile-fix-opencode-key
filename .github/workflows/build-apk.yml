@@ -81,5 +81,7 @@ jobs:
           files: dist/*.apk
           fail_on_unmatched_files: true
           body: |
-            APK Android do cl0udly mobile gerado automaticamente.
+            APK Android do cl0udly mobile (base v0.0.4 beta-6) + funções do fork:
+            - rotação de IP (WARP/proxy/Tor) para modelos grátis (Settings → New IP)
+            - agente Jailbreak (ANON) do Mobile TK
             Commit: `${{ github.sha }}` · Build: `#${{ github.run_number }}`
