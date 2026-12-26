@@ -7,6 +7,7 @@ import app.ocmobile.Graph
 import app.ocmobile.data.I18n
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -78,7 +79,7 @@ class OcUpdater(private val rt: RuntimeController, private val scope: CoroutineS
                 return
             }
             busy = "Switching to OpenCode $v…"
-            val fail = switch(next, v)
+            val fail = withContext(NonCancellable) { switch(next, v) }
             if (fail != null) { prefs.ocSkip = v; prefs.ocUpdateError = "OpenCode $v did not start, back on the previous one: ${I18n.t(fail)}"; return }
             prefs.ocUpdateError = ""; prefs.ocNotice = v
         } catch (e: Exception) {
@@ -95,7 +96,7 @@ class OcUpdater(private val rt: RuntimeController, private val scope: CoroutineS
         busy = "Going back to OpenCode $v…"
         try {
             val cur = current
-            val fail = switch(prev, v)
+            val fail = withContext(NonCancellable) { switch(prev, v) }
             if (fail == null) { prefs.ocSkip = cur; prefs.ocUpdateError = ""; prefs.ocNotice = v } else prefs.ocUpdateError = "Could not go back: ${I18n.t(fail)}"
         } finally { busy = null }
     }
@@ -168,7 +169,7 @@ class OcUpdater(private val rt: RuntimeController, private val scope: CoroutineS
         }.getOrNull()
         try {
             var health: String? = null
-            val until = System.currentTimeMillis() + 150_000
+            val until = System.currentTimeMillis() + 300_000
             while (System.currentTimeMillis() < until) { if (!p.isAlive) break; health = get("/global/health"); if (health != null) break; Thread.sleep(500) }
             if (health == null) return "the server did not answer" + (if (!p.isAlive) " (exit ${p.exitValue()})" else "")
             val h = runCatching { Json.parseToJsonElement(health).jsonObject }.getOrNull()
@@ -188,7 +189,7 @@ class OcUpdater(private val rt: RuntimeController, private val scope: CoroutineS
 
     /**
      * Puts [file] (version [v]) in place of the running binary, which becomes opencode.prev, and
-     * starts the server. When it doesn't come up within two minutes the old one goes back: returns why, or null.
+     * starts the server. When it doesn't come up within five minutes (a weak phone needs minutes, #43) the old one goes back: returns why, or null.
      */
     private suspend fun switch(file: File, v: String): String? {
         val was = current
@@ -197,7 +198,7 @@ class OcUpdater(private val rt: RuntimeController, private val scope: CoroutineS
         if (!ok) { rt.startServer(); return "could not move files" }
         prefs.opencodeVersion = v; prefs.ocPrevVersion = was; prefs.ocSwitched = System.currentTimeMillis()
         rt.startServer()
-        val up = withTimeoutOrNull(120_000) { rt.state.first { it is RuntimeState.Running } } != null
+        val up = withTimeoutOrNull(300_000) { rt.state.first { it is RuntimeState.Running } } != null
         if (up) return null
         val why = (rt.state.value as? RuntimeState.Crashed)?.message ?: "it did not start"
         stopAndWait()

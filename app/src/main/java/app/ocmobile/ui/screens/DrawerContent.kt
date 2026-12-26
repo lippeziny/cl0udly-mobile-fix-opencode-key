@@ -268,18 +268,20 @@ fun listGroups(list: List<Session>, mode: String, working: Set<String>, needs: S
     else -> dayGroups(list)
 }
 
-/** Chats split into Today, Yesterday and Earlier by when they last changed; empty groups are left out. */
+/** Chats split into Today, Yesterday, This week and Earlier by when they last changed; empty groups are left out. */
 private fun dayGroups(list: List<Session>): List<Pair<String, List<Session>>> {
     val cal = java.util.Calendar.getInstance().apply {
         set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
     }
     val today = cal.timeInMillis
     val yesterday = today - 24 * 3600_000L
+    val week = today - 6 * 24 * 3600_000L
     fun at(s: Session) = s.time.updated.takeIf { it > 0 } ?: s.time.created
     return listOf(
         "Today" to list.filter { at(it) >= today },
         "Yesterday" to list.filter { at(it) in yesterday until today },
-        "Earlier" to list.filter { at(it) < yesterday },
+        "This week" to list.filter { at(it) in week until yesterday },
+        "Earlier" to list.filter { at(it) < week },
     ).filter { it.second.isNotEmpty() }
 }
 

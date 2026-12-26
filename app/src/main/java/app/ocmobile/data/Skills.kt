@@ -91,6 +91,33 @@ Skills are folders in $DIR, one per skill, each with a SKILL.md:
     }
 
     /** Fix the headers of skills already on disk (imported earlier or copied by hand). */
+    /**
+     * Skills that come with the app (assets/skills): 3D sites, websites, web animation. Each is copied once; a later
+     * version of the app replaces it only while it is still as the app left it, so a skill the user edited stays theirs.
+     */
+    fun seedBuiltin() {
+        val a = Graph.app.assets
+        // the ones copied before: deleted by the user, they don't come back
+        val seen = File(dir(), ".cl0udly-builtin-seen").also { dir().mkdirs() }
+        val had = runCatching { seen.readLines().toSet() }.getOrDefault(emptySet())
+        var wrote = false
+        a.list("skills").orEmpty().forEach { name ->
+            if (name in had && !File(dir(), name).exists()) return@forEach
+            val text = runCatching { a.open("skills/$name/SKILL.md").bufferedReader().use { it.readText() } }.getOrNull() ?: return@forEach
+            val d = File(dir(), name)
+            val md = File(d, "SKILL.md")
+            val mark = File(d, ".cl0udly-builtin")
+            val untouched = md.isFile && mark.isFile && mark.readText().trim() == md.readText().hashCode().toString()
+            if (md.exists() && !untouched) return@forEach
+            if (untouched && md.readText() == text) return@forEach
+            d.mkdirs(); md.writeText(text); mark.writeText(text.hashCode().toString())
+            if (name !in had) seen.appendText("$name\n")
+            wrote = true
+        }
+        // the running server reads skills only when it starts: new ones after an update stayed out of the "/" menu
+        if (wrote) changed()
+    }
+
     fun repairAll(): Boolean {
         var any = false
         dir().listFiles { f -> f.isDirectory }?.forEach { d ->

@@ -72,6 +72,14 @@ object Team {
         else -> members.firstOrNull { slug(it.name) == agent }?.name ?: refOf(agent)?.let(::label) ?: agent.removePrefix("team-")
     }
 
+    /** Who a helper is, in one line: people saw "Explorer" over a cloud and asked who that was. */
+    fun role(agent: String?): String = when {
+        agent == "explore" -> "OpenCode's own helper: the main agent sends it to search the code and read files, then it reports back"
+        agent == "general" -> "OpenCode's own helper: the main agent hands it a part of the task"
+        members.any { slug(it.name) == agent } -> "A helper from your team"
+        else -> "A helper the main agent started for part of the task"
+    }
+
     /** What a model costs: free, part of a subscription, or the price per million tokens. */
     fun cost(ref: String?): String {
         if (ref == null) return "chat model"
@@ -145,6 +153,9 @@ object Team {
         // the same lineup is already written: leave the config alone, OpenCode rereads it on every edit
         val key = want.toString()
         if (!force && key == synced) return
+        // the config may already hold this lineup (from before the app restarted): writing it again makes OpenCode
+        // reload, and that cut the replies running in the other chats ("All fibers interrupted")
+        if (!force && sameOnDisk(want)) { synced = key; return }
         val have = runCatching { Graph.api.agents().map { it.name }.filter { it.startsWith("team-") } }.getOrDefault(emptyList())
         val patch = buildJsonObject {
             put("agent", buildJsonObject {
@@ -153,7 +164,19 @@ object Team {
             })
         }
         // shared config: chats and projects live in different folders, helpers are needed in all of them
+        // another chat is answering: a reload would cut it off, the lineup goes in with the next message
+        if (!force && Graph.chats.statuses.value.isNotEmpty()) return
         if (runCatching { Graph.api.patchGlobalConfig(patch) }.isSuccess) synced = key
+    }
+
+    /** The global config file already has exactly these helpers, and no other team-… one left on. */
+    private fun sameOnDisk(want: Map<String, JsonObject>): Boolean {
+        if (Graph.devices.isRemote) return false
+        val agent = runCatching {
+            (Json.parseToJsonElement(Graph.paths.host("/root/.config/opencode/opencode.jsonc").readText()) as JsonObject)["agent"] as? JsonObject
+        }.getOrNull() ?: return want.isEmpty()
+        val live = agent.filterKeys { it.startsWith("team-") }.filterValues { (it as? JsonObject)?.get("disable")?.toString() != "true" }
+        return live.keys == want.keys && want.all { (k, v) -> (live[k] as? JsonObject)?.let { have -> v.all { (f, x) -> have[f] == x } } == true }
     }
 
     // ---------- the team file: the main agent can change its helpers itself ----------
@@ -203,6 +226,10 @@ object Team {
         "You can manage your helper subagents yourself: edit $FILE (mode off|manual|auto; members: name, role, model \"provider/model\", on true|false; " +
             "pool: models for auto; max). Add, rename, switch off or change a helper's model there; it applies from the next message. Tell the user what you changed."
 
+    // people saw the main agent hand a helper the whole chat (even its archive) instead of saying what to do
+    private const val BRIEF = "Brief each helper in your own words: the goal, the files or places involved, what done looks like and " + // i18n-ignore
+        "what to report back. Never paste the conversation, attach the chat archive or past-chat exports to a helper." // i18n-ignore
+
     /** Note to the main agent attached to every message: how to use the team and how to change it. */
     fun instruction(): String? {
         val list = agents()
@@ -216,6 +243,6 @@ object Team {
             else -> "You can lead a team of up to $max helpers. First decide whether the task needs help at all — for small tasks do it yourself. " + // i18n-ignore
                 "If it does, split it into self-contained parts and hand them out with the task tool (several task calls in one message run in parallel). " + // i18n-ignore
                 "Pick a stronger model for hard parts and a faster one for simple parts. Then check and combine the results. Helpers:\n$names" // i18n-ignore
-        }, manage()).joinToString("\n\n")
+        }, BRIEF, manage()).joinToString("\n\n")
     }
 }

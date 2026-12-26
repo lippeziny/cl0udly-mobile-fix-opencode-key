@@ -223,7 +223,7 @@ fun MemoryScreen(nav: Nav) {
 
             val notes = remember(rev) { Memory.projectNotes() }
             if (notes.isNotEmpty()) {
-                SectionLabel("Project notes · ${notes.size}")
+                SectionLabel("Project notes, ${notes.size}")
                 Txt("Not loaded into every chat: OpenCode opens a note when the project comes up.", Modifier.padding(start = 20.dp, end = 20.dp, bottom = 10.dp), size = 13.sp, color = c.textDim, lineHeight = 18.sp)
                 SettingsGroup {
                     notes.forEach { f ->

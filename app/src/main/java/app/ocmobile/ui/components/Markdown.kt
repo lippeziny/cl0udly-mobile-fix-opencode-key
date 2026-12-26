@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -231,7 +232,7 @@ private fun codeBlue(c: OcColors) = if (c.isDark) androidx.compose.ui.graphics.C
 private fun MdText(
     text: androidx.compose.ui.text.AnnotatedString, color: androidx.compose.ui.graphics.Color, fontSize: androidx.compose.ui.unit.TextUnit,
     lineHeight: androidx.compose.ui.unit.TextUnit = androidx.compose.ui.unit.TextUnit.Unspecified, fontFamily: FontFamily? = null,
-    fontWeight: FontWeight? = null, modifier: Modifier = Modifier,
+    fontWeight: FontWeight? = null, modifier: Modifier = Modifier, end: Boolean = false,
 ) {
     val c = Oc.c
     val codes = remember(text) { text.getStringAnnotations(CODE, 0, text.length) }
@@ -258,9 +259,30 @@ private fun MdText(
     }
     val dir = remember(text) { if (isRtl(text.text)) androidx.compose.ui.text.style.TextDirection.Rtl else androidx.compose.ui.text.style.TextDirection.Ltr }
     Text(
-        text, color = color, fontSize = fontSize, lineHeight = lineHeight, fontFamily = fontFamily, fontWeight = fontWeight, modifier = draw,
+        marked(if (end) text.fadingEnd(color, codes) else text), color = color, fontSize = fontSize, lineHeight = lineHeight, fontFamily = fontFamily, fontWeight = fontWeight, modifier = draw,
         style = androidx.compose.ui.text.TextStyle(textDirection = dir), onTextLayout = { layout = it },
     )
+}
+
+/** What "Find in chat" looks for, for the texts under it to mark; [here]: in the message being shown the marks are stronger. */
+data class FindMark(val q: String, val here: Boolean)
+val LocalFind = androidx.compose.runtime.compositionLocalOf<FindMark?> { null }
+
+/** The text with every place of the words marked as with a highlighter; the letters stay as they are. */
+@Composable
+fun marked(text: androidx.compose.ui.text.AnnotatedString): androidx.compose.ui.text.AnnotatedString {
+    val m = LocalFind.current ?: return text
+    val ink = Oc.c.text
+    return remember(text, m, ink) {
+        val needle = app.ocmobile.data.Search.fold(m.q.trim())
+        if (needle.length < 2) return@remember text
+        val folded = app.ocmobile.data.Search.fold(text.text)
+        val style = androidx.compose.ui.text.SpanStyle(background = ink.copy(alpha = if (m.here) 0.26f else 0.13f))
+        androidx.compose.ui.text.AnnotatedString.Builder(text).apply {
+            var i = folded.indexOf(needle)
+            while (i >= 0) { addStyle(style, i, i + needle.length); i = folded.indexOf(needle, i + needle.length) }
+        }.toAnnotatedString()
+    }
 }
 
 /**
@@ -289,6 +311,29 @@ private fun Dir(text: String, content: @Composable () -> Unit) {
     )
 }
 
+/**
+ * How a reply on its way is shown: [going] while more of it is to come (an unfinished code block stays a window on its
+ * last lines), [fresh] is 1 while words flow and sinks to 0 when they stop: the last words of the text are that much paler.
+ */
+class Typing(val going: Boolean, val fresh: androidx.compose.runtime.State<Float>)
+val LocalTyping = androidx.compose.runtime.compositionLocalOf<Typing?> { null }
+
+/** The last words of a text that is being typed, paler toward its end; code in the line keeps its own colour. */
+@Composable
+private fun AnnotatedString.fadingEnd(color: androidx.compose.ui.graphics.Color, codes: List<AnnotatedString.Range<String>>): AnnotatedString {
+    val fresh = LocalTyping.current?.fresh?.value ?: return this
+    if (fresh <= 0.01f || text.isEmpty()) return this
+    val step = 5; val steps = 7
+    return AnnotatedString.Builder(this).apply {
+        for (k in 0 until steps) {
+            val b = text.length - k * step; val a = maxOf(0, b - step)
+            if (b <= 0) break
+            if (codes.any { it.start < b && it.end > a }) continue
+            addStyle(SpanStyle(color = color.copy(alpha = color.alpha * (1f - fresh * 0.85f * (steps - k) / steps))), a, b)
+        }
+    }.toAnnotatedString()
+}
+
 /** True inside the chat's message list: replies there get roomier lines (the chat text is sized like Kimi's). */
 val LocalChatText = androidx.compose.runtime.staticCompositionLocalOf { false }
 
@@ -300,25 +345,43 @@ fun Markdown(text: String, modifier: Modifier = Modifier, serif: Boolean = Graph
     val chat = LocalChatText.current
     // Claude: serif (unless turned off); Terminal and Desktop use their edition's font
     val family = Oc.reply
-    if (cards && blocks.any { it is Block.Head }) {
+    // models often mark parts with a bold line ("**Setup**", "**Step 2:**") instead of a heading: count it as one
+    val headed = remember(blocks, cards) { if (cards) blocks.map { it.asHead() } else blocks }
+    if (cards && headed.any { it is Block.Head }) {
         // like in Claude: what comes before the first heading stays plain, each heading starts a card of its own
-        val sections = remember(blocks) { sections(blocks) }
-        Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val sections = remember(headed) { sections(headed) }
+        Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             sections.forEachIndexed { i, sec ->
                 val boxed = sec.first() is Block.Head
                 Column(
                     (if (boxed) Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).border(1.dp, c.border, RoundedCornerShape(22.dp)).padding(horizontal = 18.dp, vertical = 16.dp) else Modifier.fillMaxWidth())
                         .then(if (i == sections.lastIndex) Modifier.animateContentSize(androidx.compose.animation.core.tween(Mo.SMALL, easing = Mo.Out)) else Modifier),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) { sec.forEachIndexed { j, b -> MdBlock(b, chat, family, mono, headTop = !(boxed && j == 0)) } }
+                ) { sec.forEachIndexed { j, b -> Box(Modifier.padding(top = gap(sec.getOrNull(j - 1), b))) { MdBlock(b, chat, family, mono, end = i == sections.lastIndex && j == sec.lastIndex) } } }
             }
         }
         return
     }
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        blocks.forEach { b -> MdBlock(b, chat, family, mono) }
+    Column(modifier.fillMaxWidth()) {
+        blocks.forEachIndexed { i, b -> Box(Modifier.padding(top = gap(blocks.getOrNull(i - 1), b))) { MdBlock(b, chat, family, mono, end = i == blocks.lastIndex) } }
     }
 }
+
+/** The room over a block: a list stays together, a paragraph after it stands apart, a heading holds to its own text. */
+private fun gap(before: Block?, b: Block): androidx.compose.ui.unit.Dp = when {
+    before == null -> 0.dp
+    before is Block.Item && b is Block.Item -> 6.dp
+    b is Block.Head -> 22.dp
+    before is Block.Head -> 8.dp
+    else -> 14.dp
+}
+
+/** A paragraph that is one bold phrase and nothing else, as a level 3 heading. */
+private fun Block.asHead(): Block {
+    if (this !is Block.Para) return this
+    val m = BOLD_LINE.matchEntire(text.trim()) ?: return this
+    return Block.Head(3, m.groupValues[1].trim().removeSuffix(":"))
+}
+private val BOLD_LINE = Regex("""\*\*([^*\n]{2,80})\*\*:?""")
 
 /** A heading starts a new section; a rule only ends one (it is not drawn between cards). */
 private fun sections(blocks: List<Block>): List<List<Block>> {
@@ -335,52 +398,91 @@ private fun sections(blocks: List<Block>): List<List<Block>> {
 }
 
 @Composable
-private fun MdBlock(b: Block, chat: Boolean, family: androidx.compose.ui.text.font.FontFamily, mono: androidx.compose.ui.text.font.FontFamily, headTop: Boolean = true) {
+private fun MdBlock(b: Block, chat: Boolean, family: androidx.compose.ui.text.font.FontFamily, mono: androidx.compose.ui.text.font.FontFamily, end: Boolean = false) {
     val c = Oc.c
     when (b) {
-        is Block.Para -> MdText(remember(b.text, c) { buildAnnotatedString { inline(b.text, c, mono) } }, color = c.text, fontSize = 18.sp, lineHeight = (if (chat) 30.sp else 28.sp) * Oc.lineK, fontFamily = family)
+        is Block.Para -> MdText(remember(b.text, c) { buildAnnotatedString { inline(b.text, c, mono) } }, color = c.text, fontSize = 18.sp, lineHeight = (if (chat) 30.sp else 28.sp) * Oc.lineK, fontFamily = family, end = end)
         is Block.Head -> MdText(
             remember(b.text, c) { buildAnnotatedString { inline(b.text, c, mono) } }, color = c.text,
-            fontSize = when (b.level) { 1 -> if (chat) 26.sp else 24.sp; 2 -> if (chat) 23.sp else 21.sp; else -> if (chat) 20.sp else 18.sp }, fontWeight = FontWeight.SemiBold, fontFamily = family,
-            modifier = Modifier.padding(top = if (headTop) 6.dp else 0.dp),
+            fontSize = when (b.level) { 1 -> if (chat) 26.sp else 24.sp; 2 -> if (chat) 23.sp else 21.sp; else -> if (chat) 20.sp else 18.sp }, fontWeight = FontWeight.SemiBold, fontFamily = family, end = end,
         )
         is Block.Code -> when (b.lang.lowercase()) {
+            "next" -> Unit // offered as buttons at the end of the chat (NextSteps)
             "plot" -> PlotBlock(b.code)
             "chart" -> ChartBlock(b.code, b.closed)
             "svg" -> SvgBlock(b.code, b.closed && b.code.contains("</svg>"))
-            else -> CodeBlock(b.code, b.lang)
+            else -> CodeBlock(b.code, b.lang, live = end && !b.closed && LocalTyping.current?.going == true)
         }
         is Block.Item -> Dir(b.text) { Row(Modifier.padding(start = (b.indent * 18).dp)) {
-            Text(if (b.marker[0].isDigit()) b.marker else "•", color = c.text, fontSize = 18.sp, fontFamily = family, modifier = Modifier.width(26.dp))
-            MdText(remember(b.text, c) { buildAnnotatedString { inline(b.text, c, mono) } }, color = c.text, fontSize = 18.sp, lineHeight = (if (chat) 30.sp else 27.sp) * Oc.lineK, fontFamily = family, modifier = Modifier.weight(1f))
+            // the marker is not part of a selection: copied, it came out as a line of its own above each item
+            androidx.compose.foundation.text.selection.DisableSelection { Text(if (b.marker[0].isDigit()) b.marker else "•", color = c.text, fontSize = 18.sp, fontFamily = family, modifier = Modifier.width(26.dp)) }
+            MdText(remember(b.text, c) { buildAnnotatedString { inline(b.text, c, mono) } }, color = c.text, fontSize = 18.sp, lineHeight = (if (chat) 30.sp else 27.sp) * Oc.lineK, fontFamily = family, modifier = Modifier.weight(1f), end = end)
         } }
-        is Block.Quote -> Dir(b.text) { Row(Modifier.fillMaxWidth()) {
-            Box(Modifier.width(3.dp).height(24.dp).background(c.border))
+        is Block.Quote -> Dir(b.text) { Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
+            // as tall as the quote: it used to stand beside the first line only
+            Box(Modifier.width(2.dp).fillMaxHeight().background(c.border))
             Spacer(Modifier.width(12.dp))
-            MdText(remember(b.text, c) { buildAnnotatedString { inline(b.text, c, mono) } }, color = c.textDim, fontSize = 18.sp, lineHeight = 27.sp * Oc.lineK, fontFamily = family)
+            MdText(remember(b.text, c) { buildAnnotatedString { inline(b.text, c, mono) } }, color = c.textDim, fontSize = 18.sp, lineHeight = 27.sp * Oc.lineK, fontFamily = family, end = end)
         } }
         is Block.Table -> TableBlock(b.rows)
         Block.Rule -> Box(Modifier.fillMaxWidth().height(1.dp).background(c.border))
     }
 }
 
+/**
+ * A table takes the width its words need: columns that fit stand side by side across the block, wide ones wrap inside
+ * their share, and only a table too wide even for that scrolls. Numbers stand under one another at the right.
+ */
 @Composable
 private fun TableBlock(rows: List<List<String>>) {
     val c = Oc.c
-    Box(Modifier.fillMaxWidth().clip(Oc.round(14.dp)).background(c.surface).horizontalScroll(rememberScrollState())) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            rows.forEachIndexed { r, cells ->
-                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    // cells hold inline marks too: **[Poe](https://poe.com)**, `code`, *italic*
-                    val mono = Oc.mono
-                    cells.forEach { cell ->
-                        MdText(
-                            remember(cell, c) { buildAnnotatedString { if (r == 0) withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { inline(cell, c, mono) } else inline(cell, c, mono) } },
-                            color = c.text, fontSize = 15.sp, lineHeight = 21.sp, fontFamily = Oc.body, modifier = Modifier.width(150.dp),
-                        )
+    val mono = Oc.mono
+    val n = rows.maxOf { it.size }
+    val cells = remember(rows, c) { rows.mapIndexed { r, row -> List(n) { i -> buildAnnotatedString { inline(row.getOrNull(i).orEmpty(), c, mono) } } } }
+    val numeric = remember(rows) { List(n) { i -> i > 0 && rows.size > 1 && rows.drop(1).all { r -> r.getOrNull(i).orEmpty().trim('*', '`', ' ').let { v -> v.isEmpty() || NUMBER.matches(v) } } && rows.drop(1).any { !it.getOrNull(i).isNullOrBlank() } } }
+    val style = androidx.compose.ui.text.TextStyle(fontSize = 16.sp, lineHeight = 23.sp, fontFamily = Oc.body)
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer(0)
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    // the word that can't be broken, and the whole cell in one line, per column
+    val need = remember(cells, style, density) {
+        List(n) { i ->
+            val col = cells.map { it[i] }
+            fun w(t: AnnotatedString) = measurer.measure(t, style.copy(fontWeight = FontWeight.Medium), softWrap = false).size.width
+            val word = col.maxOf { t -> t.text.split(' ', '\n').maxByOrNull { it.length }?.let { w(AnnotatedString(it)) } ?: 0 }
+            word to col.maxOf { w(it) }
+        }
+    }
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().clip(Oc.round(16.dp)).background(c.codeBg)) {
+        val pad = with(density) { 16.dp.roundToPx() }; val between = with(density) { 18.dp.roundToPx() }
+        val room = constraints.maxWidth - pad * 2 - between * (n - 1)
+        val cap = with(density) { 220.dp.roundToPx() }
+        val widths = remember(need, room) {
+            val low = need.map { minOf(it.first, cap) }; val full = need.map { it.second }
+            when {
+                full.sum() <= room -> { val spare = (room - full.sum()) / n; full.map { it + spare } }
+                low.sum() <= room -> { val extra = full.zip(low) { f, l -> (f - l).toLong() }; val all = extra.sum().coerceAtLeast(1); low.mapIndexed { i, l -> l + ((room - low.sum()) * extra[i] / all).toInt() } }
+                else -> full.zip(low) { f, l -> f.coerceIn(l, cap) }
+            }
+        }
+        val side = rememberScrollState()
+        val whole = maxWidth
+        val wide = with(density) { (widths.sum() + pad * 2 + between * (n - 1)).toDp() }
+        Box(Modifier.fadeSides(side, c.codeBg).horizontalScroll(side)) {
+            Column(Modifier.width(maxOf(wide, whole))) {
+                cells.forEachIndexed { r, row ->
+                    if (r > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(c.border.copy(alpha = if (r == 1) 1f else 0.55f)))
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 11.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                        row.forEachIndexed { i, cell ->
+                            Box(Modifier.width(with(density) { widths[i].toDp() }), contentAlignment = if (numeric[i]) Alignment.TopEnd else Alignment.TopStart) {
+                                MdText(cell, color = if (r == 0) c.textDim else c.text, fontSize = 16.sp, lineHeight = 23.sp, fontFamily = Oc.body, fontWeight = if (r == 0) FontWeight.Medium else null)
+                            }
+                        }
                     }
                 }
             }
         }
     }
 }
+
+/** "240 ₽", "−12%", "$1,200.50", "3.5 GB": a column of these lines up at the right. */
+private val NUMBER = Regex("[−+~≈<>-]?\\s*[$€£₽¥]?\\s*\\d[\\d\\s.,  ]*\\s*(?:[$€£₽¥%°×x]|[A-Za-zА-Яа-я]{1,4}\\.?)?")

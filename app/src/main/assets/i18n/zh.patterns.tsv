@@ -1,0 +1,221 @@
+Average (.+) tok/s, first token in (.+) s	平均 $1 tok/s，首个 token 用时 $2 秒
+Average (.+) tok/s	平均 $1 tok/s
+about (.+) tok/s	约 $1 tok/s
+(.+) tok/s, first token in (.+) s	$1 tok/s，首个 token 用时 $2 秒
+Read (.+)	已读取 $1
+Edited (.+)	已编辑 $1
+Wrote (.+)	已写入 $1
+Searched for (.+)	已搜索 $1
+Opened (.+)	已打开 $1
+Frees up in (.+)	距释放还有 $1
+(\d+) chats deleted	已删除 $1 个对话
+Plan (\d+)/(\d+)	计划 $1/$2
+Show hidden providers \((\d+)\)	显示隐藏的服务商（$1）
+Next attempt in (\d+) h (\d+) min	距下次重试还有 $1 小时 $2 分
+Next attempt in (\d+) min	距下次重试还有 $1 分钟
+Next attempt in (\d+) s	距下次重试还有 $1 秒
+You have v(\S+)\. GitHub didn't answer, so it's not known yet if there is a newer one\.	你当前是 v$1。GitHub 没有回应，是否有更新版本暂不清楚。
+(\d+(?:[.,]\d)?) (MB|GB), (\d+(?:[.,]\d)?) (MB|GB) can be freed	可释放 $1 $2，另有 $3 $4
+Free (\d+(?:[.,]\d)?) (MB|GB)	释放 $1 $2
+Today ≈ (.+)	今天 ≈ $1
+14 days ≈ (.+)	14 天 ≈ $1
+≈ (\S+) of (\S+)	≈ $1 / $2
+Limits from (\S+), updated just now\. Costs below are list prices of (\d+) repl(?:y|ies) seen here, about (\S+) in 30 days\.	额度来自 $1，刚刚更新。下方费用按此处见过的 $2 条回复标价估算，30 天约 $3。
+Limits from (\S+), updated (\d+) min ago\. Costs below are list prices of (\d+) repl(?:y|ies) seen here, about (\S+) in 30 days\.	额度来自 $1，$2 分钟前更新。下方费用按此处见过的 $3 条回复标价估算，30 天约 $4。
+Limits estimated on this device\. Costs below are list prices of (\d+) repl(?:y|ies) seen here, about (\S+) in 30 days\.	额度按本机估算。下方费用按此处见过的 $1 条回复标价估算，30 天约 $2。
+Imported (\d+) notes into memory	已向记忆导入 $1 条笔记
+Saved to (.+)	已保存到 $1
+Couldn't import: (.+)	导入失败：$1
+Couldn't save: (.+)	保存失败：$1
+Updated to v(.+)	已更新到 v$1
+(v\S+) is out	新版本 $1 已发布
+(\d+) helpers?	$1 个助手
+(\d+) on	$1 个已开启
+(\d+) facts on (\d+) shelves	$1 条记忆，放在 $2 个书架上
+(.+), too much for every chat: chats get a map of it, and OpenCode opens the shelves it needs	$1，对每个对话来说都太多了：对话只保留一份地图，需要哪个书架，OpenCode 再自行打开
+(.+), loaded into every chat, so OpenCode answers without opening files	$1 会载入每个对话，OpenCode 不用打开文件就能作答
+level (\d+), best (\d+)	等级 $1，最佳 $2
+best (\d+)(.*)	最佳 $1$2
+rally (\d+)	对打回合 $1
+Working on (\d+) chats?	正在处理 $1 个对话？
+Yes! (\d+) in a row	太棒了！连续 $1 次
+Oops\. That was (\d+)\. Tap to try again\.	哎呀，那是 $1。点一下重试。
+(\d+) min	$1 分钟
+(\d+) hr (\d+) min	$1 小时 $2 分钟
+(\d+) d (\d+) hr	$1 天 $2 小时
+Go on with (.+)	继续 $1
+(\d+) lines	$1 行
+(\d+) pages	$1 页
+(.+) connected	$1 已连接
+(.+) asks	$1 在询问
+Version (.+)	版本 $1
+OpenCode (\S+) is kept	已保留 OpenCode $1 版本
+OpenCode updated to (.+)	OpenCode 已更新到 $1
+Downloading OpenCode (\S+)…	正在下载 OpenCode $1…
+OpenCode (\S+) is waiting for the chats to finish	OpenCode $1 正在等对话结束
+Testing OpenCode (\S+)…	正在测试 OpenCode $1…
+Switching to OpenCode (\S+)…	正在切换到 OpenCode $1…
+Going back to OpenCode (\S+)…	正在回退到 OpenCode $1…
+OpenCode (\S+) stays off: (.+)	OpenCode $1 保持关闭：$2
+OpenCode (\S+) did not start, back on the previous one: (.+)	OpenCode $1 未能启动，已回退到上一个：$2
+Could not update OpenCode: (.+)	OpenCode 更新失败：$1
+Could not go back: (.+)	无法回退：$1
+it reports version (.+)	它自报版本 $1
+its API changed \(the app speaks OpenCode (.+)\)	它的 API 变了（应用对接的是 OpenCode $1）
+the server did not answer(.*)	服务器没有回应$1
+(\d+)% of the 5-hour limit is used\. Free models keep working when it runs out\.	5 小时额度已使用 $1%。额度用尽后，免费模型仍可继续运行。
+(\d+)% of the weekly limit is used\. Free models keep working when it runs out\.	每周额度已使用 $1%。额度用尽后，免费模型仍可继续运行。
+(\d+)% of the monthly limit is used\. Free models keep working when it runs out\.	每月额度已使用 $1%。额度用尽后，免费模型仍可继续运行。
+Today (.+)	今天 $1
+14 days (.+)	14 天 $1
+Last 14 days (.+)	最近 14 天 $1
+Server answered (\d+)	服务器已响应 $1
+(.+)'s free limit is used up, switched to (.+)	$1 的免费额度已用完，已切换到 $2
+The server answered (\d+): ([\s\S]*)	服务器已响应 $1：$2
+Pollinations no longer works without a key\. Switched to (.+)\.	没有密钥时，Pollinations 已无法使用。已切换到 $1。
+Pollinations no longer works without a key\. Pick another model\.	没有密钥时，Pollinations 已无法使用。请选择其他模型。
+Could not install git and gh:\n([\s\S]*)	无法安装 git 和 GitHub CLI：\n$1
+gh did not accept the sign-in:\n([\s\S]*)	gh 未接受这次登录：\n$1
+GitHub said (\d+)	GitHub 返回 $1
+unknown function (.+)	未知函数 $1
+No change data for (.+)	没有 $1 的改动数据
+(\d+) messages? after it will be deleted from the chat\.	它之后有 $1 条消息，将从对话中删除。
+Files the agent changed from there go back to how they were: (.+) and (\d+) more\. Your own edits to them since then are lost too\.	智能体自那以后改过的文件都会恢复原样：$1 以及另外 $2 个。你此后对它们的手动修改也会丢失。
+Files the agent changed from there go back to how they were: (.+)\. Your own edits to them since then are lost too\.	智能体自那以后改过的文件都会恢复原样：$1。你此后对它们的手动修改也会丢失。
+(\d+) commands? it ran can't be undone \(installs, git push, deleted files outside the project stay as they are\): (.+)	$1 条已执行命令无法撤销（安装、git push，以及项目外被删除的文件会保持现状）：$2
+Scheduled task failed: (.+)	定时任务失败：$1
+A skill named (.+) already exists	名为 $1 的技能已存在
+Could not sync with (.+?): (.+)	无法与 $1 同步：$2
+Up to date with (.+)	已与 $1 同步
+Synced (\d+) chats with (.+)	已与 $2 同步 $1 个对话
+paid: \$(\S+) in, \$(\S+) out per 1M tokens	付费：每 1M token，输入 $1、输出 $2（美元）
+GitHub answered HTTP (\d+)	GitHub 返回 HTTP $1
+Download (.+): HTTP (\d+)	下载 $1：HTTP $2
+Checksum mismatch for (.+?): (.+)	$1 校验和不匹配：$2
+Could not rename (.+)	无法重命名 $1
+Could not start proot: (.*)	proot 启动失败：$1
+Server stopped \(code (-?\d+)\)\. Restarting…	服务器已停止（代码 $1）。正在重启…
+Downloading OpenCode (\S+)	正在下载 OpenCode $1
+Connect to (.+)\?	连接到 $1？
+Connected to (.+)	已连接到 $1
+Reconnecting to (.+)…	正在重新连接到 $1…
+(\d+) tasks were interrupted	$1 个任务被中断
+Interrupted: (.+)	已中断：$1
+Show all (\d+) lines	显示全部 $1 行
+(\d+)k ctx	$1k 上下文
+(\d+)k context	上下文 $1k
+(\d+)M context	上下文 $1M
+Profile: (.+)	资料：$1
+Speech recognition stopped \(error (-?\d+)\)	语音识别已停止（错误 $1）
+The computer sent nothing for (.+)	电脑已有 $1 没有发送任何内容
+Can't open (.+)	无法打开 $1
+This PDF can't be opened: (.*)	该 PDF 无法打开：$1
+Page (\d+)	第 $1 页
+No app can open (.+)	没有应用能打开 $1
+Can't play (.+)	无法播放 $1
+Video, (.+)	视频，$1
+Image, (.+)	图片，$1
+(.+), on the computer	$1，在电脑上
+Ask (.+) for help\?	向 $1 求助？
+Hi, (.+)\.	嗨，$1。
+  (\d+)s, stop to interrupt	  $1 秒；点击“停止”可中断
+No skill named /(.*)	没有名为 /$1 的技能
+Team, (\d+) working of (\d+)	团队，$1 个工作中，共 $2 个
+Team, (\d+) done	团队，$1 个已完成
+v(\S+) is the newest version on GitHub\.	$1 是 GitHub 上的最新版本。
+Downloading… (\d+)%	下载中… $1%
+Downloading… (\d+)%, (\d+) MB	下载中… $1%，$2 MB
+Plan usage limits, (.+)	套餐额度：$1
+Resets at (.+)	将于 $1 重置
+Resets (.+)	$1 重置
+(\d+) from you, (\d+) from OpenCode	$1 条来自你，$2 条来自 OpenCode
+≈ (\S+), (\S+) of 5h	≈ $1，5 小时额度已用 $2
+Skipped\. It won't open (.+) again in this search\.	已跳过。本次搜索不会再打开 $1。
+Searching: (.+)	搜索中：$1
+Searched: (.+)	搜索完毕：$1
+Opening (.+)	正在打开 $1
+Read: (.+)	读取：$1
+(\d+)k tokens	$1k token
+A long search uses a lot of tokens\. Your limits now: (.+), (\d+) sites, (.+)\.	一次长搜索很耗 token。你的额度：$1，$2 个站点，$3。
+File not found: (.+)	文件不存在：$1
+Undo changes to (.+)\?	撤销对 $1 的改动？
+Can't reach (.+)\. Check that it is on and that opencode serve is running\.	连不上 $1。确认它开着，且 opencode serve 正在运行。
+Last time now ago	上次是刚刚
+Last time (\S+) ago	上次是 $1 前
+Sign in with (.+) in your browser	在浏览器里用 $1 登录
+1\. Sign in on (.+)\.\n2\. Create an API key if you have none\.\n3\. Tap the key's copy button and come back: the app picks it up on its own\.	1. 在 $1 登录。\n2. 如果还没有 API 密钥，请创建一个。\n3. 点击密钥旁的复制按钮，然后返回应用；应用会自动读取密钥。
+(.+) added: (\d+) models in the model menu	已添加 $1：模型菜单现有 $2 个模型
+Couldn't reach (.+)	连不上 $1
+Use the (.+) icon	使用 $1 图标
+You: (.+)	你：$1
+(\d+) to push	$1 条待推送
+(\d+) to pull	$1 条待拉取
+Continue with (.+)	用 $1 继续
+Petted (\d+) times?, best rally (\d+)	被摸了 $1 次，最长对打回合 $2
+Project notes, (\d+)	项目笔记，$1 条
+Add a fact to (.+)	向 $1 添加一条记忆
+YOU, (.+)	你，$1
+(cl0udly|OpenCode) can make mistakes\. Check important changes\.	$1 可能会犯错，重要改动记得检查。
+Patch, (\d+) files	补丁，$1 个文件
+Profile (.+) is on	配置方案 $1 已开启
+Running, OpenCode (\S+)	运行中，OpenCode $1
+✗ Failed \(exit (-?\d+)\)	✗ 失败（退出码 $1）
+(.+) is out. Tap to install	$1 有新版，点一下安装
+Downloading (\d+)%	下载 $1%
+From releases of (.+)	来自 $1 的 Release
+Setting up OpenCode, (.+)	正在初始化 OpenCode，$1
+(\d+) models, pay as you go	$1 个模型，按用量付费
+(\d+) models, with the Go plan	$1 个模型，用 Go 套餐
+Status: (.+)	状态：$1
+([\s\S]+)\n\nIs the dev server still running\? Ask OpenCode to start it again\.	$1\n\n开发服务器还在运行吗？请让 OpenCode 重新启动它。
+Live, reloaded (\d+)×	实时预览，已自动刷新 $1 次
+(\d+) days ago	$1 天前
+Your team, (\d+) helpers	你的团队，$1 个助手
+Automatic, up to (\d+) helpers	自动，最多 $1 个助手
+(\d+) skills, type / in a chat	$1 个技能，在对话里输入 /
+The last (\d+)	最后 $1 个
+Added (.+)	已添加 $1
+Saved /(.+)	已保存 /$1
+Plus (\d+) more files in (.+)	另有 $1 个文件，位于 $2
+Delete /(.+)\?	删除 /$1？
+at (\d{1,2}:\d{2}) AM	在上午 $1
+at (\d{1,2}:\d{2}) PM	在下午 $1
+Create a skill: (.+)	创建技能：$1
+at (\d{1,2}:\d{2}(?: [AP]M)?)	在 $1
+Show hidden models \((\d+)\)	显示隐藏的模型（$1）
+Show in the model menu: tick the ones your key can use \((\d+) of (\d+)\)	显示在模型菜单：勾上你的密钥可用的（$1 / $2）
+Clear undo history \((.+)\)	清空撤销历史（$1）
+(.+), from (\S+)	$1，数据来自 $2
+(.+), estimated	$1，估算
+(.+), no limits to show	$1，没有可显示的额度
+asked (\d+) helpers	请了 $1 个助手
+ran (\d+) commands	运行了 $1 条命令
+read (\d+) files	读取了 $1 个文件
+edited (\d+) files	编辑了 $1 个文件
+searched (\d+) times	搜索了 $1 次
+browsed (\d+) pages	打开了 $1 个网页
+used (\d+) tools	使用了 $1 个工具
+(\d+) failed	$1 个失败
+(\d+) replies	$1 条回复
+(\S+) tokens	$1 个 token
+(\d+)m	$1 分钟
+(\d+)h	$1 小时
+(\d+)d	$1 天
+(\d+) shelves	$1 个书架
+Connected, (\d+) tools	已连接，$1 个工具
+Saved (.+) to Download/OpenCode	已将 $1 保存到 Download/OpenCode
+Already saved: (.+)	已保存过：$1
+(\d+) models	$1 个模型
+(\d+) selected	已选 $1 项
+Delete (\d+) items\?	删除 $1 项？
+created (\d+) files	创建了 $1 个文件
+(\d+) s	$1 秒
+loaded (\d+) skills	加载了 $1 个技能
+Thought for (\d+) s	思考了 $1 秒
+Exit code (-?\d+)	退出码 $1
+Preview (.+\..+)	预览 $1
+Open (localhost:\d+)	打开 $1
+The model isn't answering, switched to (.+)	模型没有响应，已切换到 $1
+Updates every (\d+) h	每 $1 小时更新
+Updates every (\d+) min	每 $1 分钟更新
+Widgets in the pack: (\d+)	套装中的小组件：$1

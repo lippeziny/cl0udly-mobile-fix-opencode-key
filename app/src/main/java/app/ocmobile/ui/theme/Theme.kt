@@ -244,7 +244,13 @@ fun OcTheme(content: @Composable () -> Unit) {
         LocalOc provides colors,
         LocalDensity provides Density(base * ui, d.fontScale * scale * d.density / stable),
     ) {
-        MaterialTheme(colorScheme = scheme, content = content)
+        MaterialTheme(colorScheme = scheme) {
+            // selected text: a quiet wash the letters stay clear on, handles in ink
+            CompositionLocalProvider(
+                androidx.compose.foundation.text.selection.LocalTextSelectionColors provides androidx.compose.foundation.text.selection.TextSelectionColors(colors.text, colors.text.copy(alpha = if (colors.isDark) 0.24f else 0.16f)),
+                content = content,
+            )
+        }
     }
 }
 

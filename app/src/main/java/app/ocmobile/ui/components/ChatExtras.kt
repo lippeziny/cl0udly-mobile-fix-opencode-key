@@ -1,5 +1,7 @@
 package app.ocmobile.ui.components
 
+import androidx.compose.animation.core.animateFloat
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -95,7 +97,7 @@ object Dismissed {
 }
 
 /**
- * Above the input: open in the preview a site the agent started or wrote. A dev server is shown only while
+ * Above the input: open in the preview a site the agent runs (a page it wrote has its own card in the chat). A dev server is shown only while
  * it answers (the agent often starts one to check the build and stops it), and a cross puts a chip away.
  */
 @Composable
@@ -119,13 +121,12 @@ fun PreviewChips(chat: Chat, id: String, nav: Nav) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             shown.forEach { (label, url) ->
                 Row(
-                    Modifier.clip(CircleShape).background(c.bg).border(1.dp, c.border, CircleShape),
+                    Modifier.clip(CircleShape).background(c.surfaceHigh).border(1.dp, c.border, CircleShape),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(Modifier.tap(scale = 0.97f) { nav.push(Route.Preview(url, id)) }.padding(start = 12.dp, end = 4.dp, top = 7.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                        // a small green dot: it is running right now
-                        androidx.compose.foundation.layout.Box(Modifier.padding(end = 8.dp).size(6.dp).clip(CircleShape).background(c.ok))
-                        Txt("Preview $label", size = 13.sp, maxLines = 1)
+                        Ico(Ic.Globe, tint = c.text, size = 17.dp)
+                        Txt("Open $label", Modifier.padding(start = 8.dp), size = 14.sp, maxLines = 1)
                     }
                     androidx.compose.foundation.layout.Box(
                         Modifier.size(30.dp).clip(CircleShape).tap(scale = 0.9f) { Dismissed.add("preview:$id:$url") },

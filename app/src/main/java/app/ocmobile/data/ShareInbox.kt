@@ -31,7 +31,9 @@ object ShareInbox {
         val app = ctx.applicationContext
         Graph.scope.launch(Dispatchers.IO) {
             val dir = File(app.cacheDir, "camera/shared").apply { mkdirs() }
-            val local = streams.take(10).mapNotNull { u ->
+            // another app could "share" file:// paths or our own provider's addresses to make us copy our private
+            // files (API keys) into a message: only other apps' content:// files are taken
+            val local = streams.filter { it.scheme == "content" && it.authority != app.packageName + ".files" }.take(10).mapNotNull { u ->
                 runCatching {
                     val name = Attachments.describe(app, u).name.replace('/', '_')
                     val f = File(dir, "${System.currentTimeMillis()}-$name")

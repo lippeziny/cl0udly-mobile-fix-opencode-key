@@ -1,5 +1,6 @@
 package app.ocmobile.ui.components
 
+import app.ocmobile.ui.openIn
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -83,7 +84,7 @@ object OutFiles {
         // not something for the user: only handouts and what is in the outbox get a card
         listOf(tickRe, lineRe).forEach { re -> re.findAll(text).forEach { m ->
             val p = m.groupValues[1].trimEnd('.', ',', ';', ':')
-            if (p.startsWith("$OUTBOX/") || p.substringAfterLast('/').substringAfterLast('.', "").lowercase() in handout) paths.add(p)
+            if (p.startsWith("$OUTBOX/") || (p.startsWith(app.ocmobile.data.CHAT_DIR + "/") && "/outbox/" in p) || p.substringAfterLast('/').substringAfterLast('.', "").lowercase() in handout) paths.add(p)
         } }
         return paths.mapNotNull { host(it) }.distinctBy { it.path }.take(8)
     }
@@ -107,9 +108,12 @@ object OutFiles {
 
     /** Files the agent made with its write tool (handouts only), as `path` lines for [find]. */
     fun written(parts: List<kotlinx.serialization.json.JsonObject>): String = parts.mapNotNull { p ->
-        if ((p["tool"] as? kotlinx.serialization.json.JsonPrimitive)?.content != "write") return@mapNotNull null
+        val tool = (p["tool"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+        if (tool != "write" && tool != "edit" && tool != "multiedit") return@mapNotNull null
         val path = ((p["state"] as? kotlinx.serialization.json.JsonObject)?.get("input") as? kotlinx.serialization.json.JsonObject)
             ?.get("filePath")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } ?: return@mapNotNull null
+        // a page is worth showing again after every change to it, other files only when they are new
+        if (tool != "write" && !path.endsWith(".html", true)) return@mapNotNull null
         path.takeIf { it.startsWith("/") && it.substringAfterLast('.').lowercase() in handout && !it.substringAfterLast('/').startsWith("README", true) }
     }.distinct().joinToString("\n") { "`$it`" }
 
@@ -135,21 +139,38 @@ object OutFiles {
 
     fun share(ctx: Context, f: File) {
         val i = Intent(Intent.ACTION_SEND).setType(mime(f)).putExtra(Intent.EXTRA_STREAM, uri(ctx, f)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        ctx.startActivity(Intent.createChooser(i, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        ctx.openIn(Intent.createChooser(i, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    /** A copy in Downloads/OpenCode, where the file manager, player and gallery can see it. */
+    enum class Saving { Busy, Done }
+    /** What happened to each file's copy in Downloads, shared by the card, the viewer and the menu. */
+    val saving = androidx.compose.runtime.mutableStateMapOf<String, Saving>()
+
+    /**
+     * A copy in Downloads/OpenCode, where the file manager, player and gallery can see it. The button shows it's
+     * saving the moment it's tapped and a check once done: before, the note came a moment late and people tapped
+     * again, getting the same file two or three times.
+     */
     suspend fun save(ctx: Context, f: File) = withContext(Dispatchers.IO) {
         if (Build.VERSION.SDK_INT < 29) { withContext(Dispatchers.Main) { share(ctx, f) }; return@withContext }
+        val key = f.absolutePath
+        when (saving[key]) {
+            Saving.Busy -> return@withContext
+            Saving.Done -> { Graph.chats.toasts.tryEmit("Already saved: ${f.name}"); return@withContext }
+            null -> saving[key] = Saving.Busy
+        }
+        try { copyToDownloads(ctx, f); saving[key] = Saving.Done } catch (e: Exception) { saving.remove(key); throw e }
+    }
+
+    private fun copyToDownloads(ctx: Context, f: File) {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, f.name)
             put(MediaStore.Downloads.MIME_TYPE, mime(f))
             put(MediaStore.Downloads.RELATIVE_PATH, "Download/OpenCode")
         }
-        val u = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-        if (u == null) { Graph.chats.toasts.tryEmit("Could not save ${f.name}"); return@withContext }
+        val u = ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: error("Could not save ${f.name}")
         ctx.contentResolver.openOutputStream(u)?.use { out -> f.inputStream().use { it.copyTo(out) } }
-        Graph.chats.toasts.tryEmit("Saved to Download/OpenCode")
+        Graph.chats.toasts.tryEmit("Saved ${f.name} to Download/OpenCode")
     }
 
     fun human(b: Long) = app.ocmobile.data.Attachments.human(b)
@@ -186,13 +207,13 @@ private object Player {
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun FileCards(files: List<File>) {
+fun FileCards(files: List<File>, sessionId: String? = null, ready: Boolean = true) {
     val (media, rest) = files.partition { OutFiles.mime(it).let { m -> m.startsWith("image/") || m.startsWith("video/") || m.startsWith("audio/") } }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (media.isNotEmpty()) androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             media.forEach { MediaTile(it) }
         }
-        rest.forEach { FileCard(it) }
+        rest.forEach { if (it.extension.lowercase() in setOf("html", "htm")) SiteCard(it, sessionId, ready) else FileCard(it) }
     }
 }
 
@@ -243,7 +264,7 @@ fun MediaTile(f: File) {
             }
         }
         if (menu) FloatMenu({ menu = false }, listOf(
-            FloatItem("Save to Downloads", app.ocmobile.ui.theme.Ic.Download) { scope.launch { runCatching { OutFiles.save(ctx, f) } } },
+            FloatItem("Save to Downloads", app.ocmobile.ui.theme.Ic.Download) { scope.launch { runCatching { OutFiles.save(ctx, f) }.onFailure { Graph.chats.toasts.tryEmit(it.message ?: "Could not save") } } },
             FloatItem("Share", app.ocmobile.ui.theme.Ic.Share) { OutFiles.share(ctx, f) },
         ))
     }
@@ -310,7 +331,7 @@ private fun Actions(f: File) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val c = Oc.c
     Row {
-        IconBtn(Ic.Download, { scope.launch { runCatching { OutFiles.save(ctx, f) } } }, size = 38.dp, iconSize = 19.dp, tint = c.textDim)
+        SaveBtn(f, size = 38.dp, iconSize = 19.dp, tint = c.textDim)
         IconBtn(Ic.Share, { OutFiles.share(ctx, f) }, size = 38.dp, iconSize = 19.dp, tint = c.textDim)
     }
 }
@@ -400,7 +421,7 @@ private fun VideoCard(f: File) {
                 Box(Modifier.size(52.dp).clip(CircleShape).background(Color(0xCC000000)), contentAlignment = Alignment.Center) { Ico(Ic.Play, tint = Color.White, size = 24.dp) }
             }
             Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                TitleBlock(f, "Video · " + OutFiles.human(f.length()), Modifier.weight(1f))
+                TitleBlock(f, "Video, " + OutFiles.human(f.length()), Modifier.weight(1f))
                 Actions(f)
             }
         }
@@ -414,7 +435,7 @@ private fun ImageCard(f: File) {
         Column {
             AsyncImage(f, null, Modifier.fillMaxWidth().heightInImage().tap(onClick = { FileView.open(ViewSrc.Local(f)) }), contentScale = ContentScale.Crop)
             Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                TitleBlock(f, "Image · " + OutFiles.human(f.length()), Modifier.weight(1f))
+                TitleBlock(f, "Image, " + OutFiles.human(f.length()), Modifier.weight(1f))
                 Actions(f)
             }
         }
@@ -472,4 +493,21 @@ private fun RemoteCard(path: String, directory: String?, o: kotlinx.serializatio
             }
         }
     }
+}
+
+/**
+ * Save to Downloads: the arrow, a small ring the moment it's tapped (further taps do nothing), then a check that
+ * stays, so it's clear which files are already saved.
+ */
+@Composable
+internal fun SaveBtn(f: File, size: androidx.compose.ui.unit.Dp, iconSize: androidx.compose.ui.unit.Dp, tint: androidx.compose.ui.graphics.Color) {
+    val ctx = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val st = OutFiles.saving[f.absolutePath]
+    if (st == OutFiles.Saving.Busy) Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+        androidx.compose.material3.CircularProgressIndicator(Modifier.size(iconSize - 2.dp), color = tint, strokeWidth = 2.dp)
+    }
+    else IconBtn(if (st == OutFiles.Saving.Done) Ic.Check else Ic.Download, {
+        scope.launch { runCatching { OutFiles.save(ctx, f) }.onFailure { Graph.chats.toasts.tryEmit(it.message ?: "Could not save") } }
+    }, size = size, iconSize = iconSize, tint = if (st == OutFiles.Saving.Done) Oc.c.text else tint)
 }

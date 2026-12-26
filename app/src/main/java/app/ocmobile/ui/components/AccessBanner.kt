@@ -54,15 +54,18 @@ fun AccessBanner() {
     @Suppress("UNUSED_EXPRESSION") rev
     val notif = NotificationManagerCompat.from(ctx).areNotificationsEnabled()
     val battery = ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName)
-    if (notif && battery) return
+    val autostart = remember { app.ocmobile.runtime.Vendor.has(ctx) } && !prefs.autostartAsked
+    if (notif && battery && !autostart) return
     val text = when {
         !battery && !notif -> "Allow background work and notifications so tasks don't stop"
         !battery -> "Allow background work so long tasks don't stop"
+        notif -> "Turn on Autostart for cl0udly, or this phone stops it in the background"
         else -> "Turn on notifications for answers and Allow / Deny"
     }
     Row(
         Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().clip(CircleShape).background(c.surface).border(1.dp, c.border, CircleShape)
             .tap(scale = 0.98f) {
+                if (battery && notif) { prefs.autostartAsked = true; app.ocmobile.runtime.Vendor.open(ctx); rev++; return@tap }
                 val i = if (!battery) @Suppress("BatteryLife") Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}"))
                     else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
                 runCatching { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }

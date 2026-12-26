@@ -1,5 +1,6 @@
 package app.ocmobile.ui.components
 
+import app.ocmobile.ui.theme.rememberSlowClock
 import android.graphics.Bitmap
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -174,20 +175,36 @@ private fun rememberSteps(periodMs: Long): androidx.compose.runtime.State<Int> {
 }
 
 /** The mascot's endless idle motion: blinking, looking around, floating. Null with motion off: a still frame. */
-private class IdleMotion(val blink: androidx.compose.runtime.State<Float>, val look: androidx.compose.runtime.State<Float>, val bob: androidx.compose.runtime.State<Float>)
+/**
+ * The same blink, look and float as before, worked out from a 30-steps-a-second clock instead of being animated on
+ * every frame of the screen: the cloud moves the same, a 120 Hz phone draws it four times less. Read while drawing.
+ */
+private class IdleMotion(private val clock: androidx.compose.runtime.State<Float>) {
+    private fun ms(period: Int) = ((clock.value * 1000f) % period)
+    private fun ease(f: Float) = androidx.compose.animation.core.FastOutSlowInEasing.transform(f.coerceIn(0f, 1f))
+    /** 1 for a moment every 4.4 seconds. */
+    val blink: Float get() = if (ms(4400) in 4140f..4300f) 1f else 0f
+    /** Looks around rarely and calmly: every 12 seconds to the left, then right, and back. */
+    val look: Float get() {
+        val m = ms(12000)
+        return when {
+            m < 6000f -> 0f
+            m < 6400f -> -ease((m - 6000f) / 400f)
+            m < 7600f -> -1f
+            m < 8200f -> -1f + 2f * ease((m - 7600f) / 600f)
+            m < 9400f -> 1f
+            m < 9800f -> 1f - ease((m - 9400f) / 400f)
+            else -> 0f
+        }
+    }
+    /** Up and down over 2.6 seconds each way. */
+    val bob: Float get() { val p = ms(5200) / 2600f; return if (p <= 1f) ease(p) else ease(2f - p) }
+}
 
 @Composable
 private fun rememberIdleMotion(): IdleMotion {
-    val t = rememberInfiniteTransition(label = "cloud")
-    val blinkT = t.animateFloat(0f, 1f, infiniteRepeatable(keyframes { durationMillis = 4400; 0f at 0; 0f at 4100; 1f at 4180; 1f at 4260; 0f at 4340 }), label = "blink")
-    // looks around rarely and calmly: every 12 seconds to the left, then right, and back
-    val lookT = t.animateFloat(0f, 0f, infiniteRepeatable(keyframes {
-        durationMillis = 12000
-        0f at 0; 0f at 6000; -1f at 6400 using androidx.compose.animation.core.FastOutSlowInEasing; -1f at 7600
-        1f at 8200 using androidx.compose.animation.core.FastOutSlowInEasing; 1f at 9400; 0f at 9800 using androidx.compose.animation.core.FastOutSlowInEasing
-    }), label = "look")
-    val bob = t.animateFloat(0f, 1f, infiniteRepeatable(tween(2600, easing = androidx.compose.animation.core.FastOutSlowInEasing), RepeatMode.Reverse), label = "bob")
-    return remember { IdleMotion(blinkT, lookT, bob) }
+    val clock = rememberSlowClock(30)
+    return remember { IdleMotion(clock) }
 }
 
 /**
@@ -308,6 +325,9 @@ fun PixelCloud(modifier: Modifier, thinking: Boolean = false, interactive: Boole
             androidx.compose.runtime.withFrameMillis { }
             clock = System.currentTimeMillis()
             hearts.removeAll { clock - it.born > it.life }
+            // in a holiday its flakes (leaves, bats) drift round it all the time, so this never stopped and the whole
+            // screen was drawn on every frame; while only they are there, 30 steps a second are enough
+            if (holiday?.ambient != null && hearts.all { it.kind == holiday.ambient }) app.ocmobile.ui.theme.awaitSlowTick(30)
         }
     }
     // someone started typing: it wakes up (if it dozed off) and looks down at the input
@@ -352,7 +372,7 @@ fun PixelCloud(modifier: Modifier, thinking: Boolean = false, interactive: Boole
                 plugged = now
             }
         }
-        ctx.registerReceiver(r, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+        runCatching { ctx.registerReceiver(r, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED)) }
         onDispose { runCatching { ctx.unregisterReceiver(r) } }
     }
     // morning: the first launch of the day after 6 am, it stretches and hops
@@ -425,7 +445,8 @@ fun PixelCloud(modifier: Modifier, thinking: Boolean = false, interactive: Boole
     }
 
     val frameS = rememberSteps(if (thinking) 130 else 240)
-    val idleMotion = if (motion) rememberIdleMotion() else null
+    // asleep it lies still: nothing to animate, so no frames are drawn for it
+    val idleMotion = if (motion && mood != CloudMood.Sleep) rememberIdleMotion() else null
     val down by androidx.compose.animation.core.animateFloatAsState(if (watching) 1f else 0f, tween(200), label = "down")
     val tiltA by androidx.compose.animation.core.animateFloatAsState(tilt, tween(150), label = "tilt")
     val night = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) in 0..4 }
@@ -531,9 +552,9 @@ fun PixelCloud(modifier: Modifier, thinking: Boolean = false, interactive: Boole
     ) {
         // the cloud is centered; rain, "z" and hearts are drawn beyond the canvas edges
         val frame = frameS.value
-        val blinkT = idleMotion?.blink?.value ?: 0f
-        val lookT = idleMotion?.look?.value ?: 0f
-        val bob = idleMotion?.bob?.value ?: 0f
+        val blinkT = idleMotion?.blink ?: 0f
+        val lookT = idleMotion?.look ?: 0f
+        val bob = idleMotion?.bob ?: 0f
         val w = minOf(size.width * 0.9f, size.height * 0.85f * CW / CH)
         val k = w / CW
         val step = floor(26f * k).coerceAtLeast(1f)          // the cloud's "pixel"
@@ -583,7 +604,7 @@ fun PixelCloud(modifier: Modifier, thinking: Boolean = false, interactive: Boole
                 drawRect(GREY, Offset(x + w * 0.5f + kotlin.math.cos(ang) * w * 0.28f - step / 2, y - step * 2.5f + kotlin.math.sin(ang) * step * 1.2f), Size(step, step))
             }
         }
-        holiday?.let { drawOutfit(it, x, y, k, step) }
+        holiday?.let { drawOutfit(it, x, y, w, if (c.isDark) null else INK) }
         if (listening) {
             val lv = MascotSignals.level.coerceIn(0f, 1f)
             listOf(0.6f, 1f, 0.75f).forEachIndexed { i, f ->
@@ -1070,7 +1091,7 @@ internal fun CloudThinking(work: Work, modifier: Modifier) {
     androidx.compose.foundation.layout.Row(modifier.padding(vertical = 2.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         CloudWorkGlyph(work, 32.dp)
         androidx.compose.foundation.layout.Spacer(Modifier.width(10.dp))
-        Txt(work.label + ".".repeat(dots), size = 15.sp, color = c.textDim)
+        Txt(app.ocmobile.data.I18n.t(work.label) + ".".repeat(dots), size = 15.sp, color = c.textDim, raw = true)
     }
 }
 
@@ -1130,7 +1151,8 @@ fun MiniCloudIcon(size: androidx.compose.ui.unit.Dp, mood: MiniMood) {
     // the body is 12 × 7 cells; rain needs 3 rows below it, the "z" 3 rows above
     val rows = when (mood) { MiniMood.Rain, MiniMood.Sleep -> 10f; else -> 7f }
     Canvas(Modifier.size(width = size, height = size * rows / 12f)) {
-        val px = this.size.width / 12f
+        // whole pixels: with 7.5 px a cell the seams between them showed as a grid
+        val px = (this.size.width / 12f).let { if (it >= 4f) kotlin.math.floor(it) else it }
         val t = tick
         when (mood) {
             MiniMood.Idle -> {

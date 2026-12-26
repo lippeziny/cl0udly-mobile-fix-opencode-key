@@ -1,5 +1,7 @@
 package app.ocmobile.ui.screens
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
 import app.ocmobile.ui.theme.Mo
 
 import app.ocmobile.ui.components.bottomBarPadding
@@ -55,10 +57,11 @@ import app.ocmobile.ui.components.IconBtn
 import app.ocmobile.ui.components.Logo
 import app.ocmobile.ui.components.TopBar
 import app.ocmobile.ui.components.Txt
-import app.ocmobile.ui.components.rememberComposerState
+import app.ocmobile.ui.components.HomeInput
 import app.ocmobile.ui.theme.Ic
 import app.ocmobile.ui.theme.Oc
 import app.ocmobile.ui.theme.lookBackdrop
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -86,12 +89,21 @@ fun HomeScreen(nav: Nav, onMenu: () -> Unit, code: Boolean = false) {
     val c = Oc.c
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val state = rememberComposerState()
+    // what you were typing waits here while you look at another screen (it was gone after a trip to Settings)
+    val state = if (code) HomeInput.code else HomeInput.chat
     var sending by remember { mutableStateOf(false) }
     var voiceHome by remember { mutableStateOf(false) }
     var picker by remember { mutableStateOf(false) }
     var ghost by remember { mutableStateOf(false) }
-    var shown by remember { mutableStateOf(false) }
+    // an anonymous chat's text is kept nowhere
+    val anonymous = remember { booleanArrayOf(false) }.also { it[0] = ghost }
+    androidx.compose.runtime.DisposableEffect(state) { state.restore(); onDispose { if (anonymous[0]) state.clear(); state.leave() } }
+    androidx.compose.runtime.LaunchedEffect(state) {
+        androidx.compose.runtime.snapshotFlow { state.text }.collectLatest { kotlinx.coroutines.delay(500); if (!anonymous[0]) state.keep() }
+    }
+    // coming back to home it's already there: no fading in again (that read as a dark blink after back)
+    val settled = app.ocmobile.ui.components.LocalSettled.current
+    var shown by remember { mutableStateOf(settled) }
     androidx.compose.runtime.LaunchedEffect(Unit) { shown = true }
     val activeDevice by Graph.devices.activeId.collectAsState()
     val connected by Graph.events.connected.collectAsState()
@@ -131,14 +143,19 @@ fun HomeScreen(nav: Nav, onMenu: () -> Unit, code: Boolean = false) {
         app.ocmobile.ui.components.AccessBanner()
         Box(Modifier.weight(1f).fillMaxWidth()) {
         // winter: snow falls behind the greeting and settles into a drift right over the input
-        if (!ghost) app.ocmobile.ui.components.SnowField(Modifier.matchParentSize().graphicsLayer { alpha = 1f - prog.value * 1.6f })
-        Column(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - prog.value * 1.6f; translationY = -prog.value * 40f }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        var heroRect by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+        if (!ghost) app.ocmobile.ui.components.SnowField(Modifier.matchParentSize().graphicsLayer { alpha = 1f - prog.value * 1.6f }) { heroRect }
+        // centered while it fits; on a short screen (large text, split screen, landscape) it scrolls instead of running under the top bar
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        val fitH = maxHeight
+        Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).graphicsLayer { alpha = 1f - prog.value * 1.6f; translationY = -prog.value * 40f }, horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxWidth().heightIn(min = fitH), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             androidx.compose.animation.AnimatedContent(ghost, label = "home-mode", transitionSpec = { fadeIn() togetherWith fadeOut() }) { g ->
                 androidx.compose.animation.AnimatedVisibility(
                     shown, enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(Mo.SCREEN, easing = Mo.Out)) +
                         androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(Mo.SCREEN, easing = Mo.Out)) { it / 8 },
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.onGloballyPositioned { heroRect = it.boundsInRoot() }, horizontalAlignment = Alignment.CenterHorizontally) {
                         if (g) {
                             if (Oc.look.id == "cloud") {
                                 // anonymous chat: a ghost cloud, nothing is saved
@@ -179,6 +196,8 @@ fun HomeScreen(nav: Nav, onMenu: () -> Unit, code: Boolean = false) {
             Spacer(Modifier.height(80.dp))
         }
         }
+        }
+        }
         Column(
             Modifier.bottomBarPadding().onGloballyPositioned { composerRect = it.boundsInRoot() }
                 .graphicsLayer { alpha = 1f - prog.value * 1.4f; translationY = prog.value * 90f },
@@ -196,6 +215,7 @@ fun HomeScreen(nav: Nav, onMenu: () -> Unit, code: Boolean = false) {
                     val atts = state.attachments.toList()
                     state.clear(); sending = true
                     scope.launch {
+                        var gone = false
                         try {
                             val dir = if (code || Graph.devices.isRemote) Graph.prefs.currentDir else CHAT_DIR
                             if (!Graph.devices.isRemote) Graph.paths.host(dir).mkdirs()
@@ -214,6 +234,7 @@ fun HomeScreen(nav: Nav, onMenu: () -> Unit, code: Boolean = false) {
                             // the chat opens when the bubble lands, whatever the send does: with a model that doesn't
                             // answer, waiting for it here left the home screen faded out with the bubble stuck in the corner.
                             // A send that fails or hangs shows in the chat as "didn't go, send again".
+                            gone = true
                             Graph.scope.launch {
                                 runCatching { kotlinx.coroutines.withTimeout(40_000) { Graph.chats.send(ctx, s.id, text, atts) } }.onFailure { e ->
                                     val msg = if (e is kotlinx.coroutines.TimeoutCancellationException) app.ocmobile.data.I18n.t("OpenCode didn't answer, try again in a moment") else e.message
@@ -222,6 +243,10 @@ fun HomeScreen(nav: Nav, onMenu: () -> Unit, code: Boolean = false) {
                             }
                             flight.join()
                             nav.openChatInstant(s.id)
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            // went to another screen while the server was starting: the message waits here, unsent
+                            if (!gone && !ghost && state.text.isBlank()) { state.text = text; state.attachments.addAll(atts) }
+                            throw e
                         } catch (e: Exception) {
                             Graph.chats.toasts.tryEmit(e.message ?: "Could not start the chat")
                             state.text = text; state.attachments.addAll(atts)
@@ -267,7 +292,7 @@ fun HomeScreen(nav: Nav, onMenu: () -> Unit, code: Boolean = false) {
     if (picker) ProjectPicker({ picker = false })
 }
 
-/** "Build · Model  Provider", like the mode line in terminal OpenCode. */
+/** "Build, Model  Provider", like the mode line in terminal OpenCode. */
 @Composable
 private fun ModeLine(code: Boolean) {
     val c = Oc.c
@@ -278,7 +303,7 @@ private fun ModeLine(code: Boolean) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 24.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Txt(if (code) prefs.agent.replaceFirstChar { it.uppercase() } else "Chat", size = 15.sp, color = c.link, family = Oc.mono)
-            Txt("  ·  ", size = 15.sp, color = c.textDim, family = Oc.mono)
+            Txt(", ", size = 15.sp, color = c.textDim, family = Oc.mono)
             Txt(model?.name?.ifBlank { null } ?: if (providers.isEmpty()) "…" else prefs.modelId.ifBlank { "no model" }, size = 15.sp, family = Oc.mono, maxLines = 1)
         }
         provider?.let { Txt(it.name, Modifier.padding(top = 4.dp), size = 13.sp, color = c.textDim, family = Oc.mono, maxLines = 1) }
@@ -305,8 +330,8 @@ private val codeTips = listOf(
 private fun TipLine(code: Boolean) {
     val c = Oc.c
     var i by remember { mutableStateOf(0) }
-    androidx.compose.runtime.LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(6000); i = (i + 1) % tips.size } }
     val tips = if (code) codeTips else tips
+    androidx.compose.runtime.LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(6000); i = (i + 1) % tips.size } }
     Row(Modifier.padding(horizontal = 36.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
         Box(Modifier.width(8.dp).height(8.dp).clip(CircleShape).background(c.warn))
         Spacer(Modifier.width(10.dp))

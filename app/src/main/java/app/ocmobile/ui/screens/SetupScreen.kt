@@ -114,7 +114,7 @@ fun SetupScreen(rt: RuntimeState) {
         // the main button, where the welcome had its own: only when there is something to press
         if (rt !is RuntimeState.Installing) Box(
             Modifier.padding(horizontal = 24.dp).padding(bottom = 12.dp).fillMaxWidth().height(56.dp).clip(Oc.pill).background(c.text)
-                .tap { scope.launch { Graph.runtime.install() } },
+                .tap { Graph.scope.launch { Graph.runtime.install() } },
             contentAlignment = Alignment.Center,
         ) { Txt(if (failed) "Try again" else "Set up", size = 17.sp, color = c.bg, weight = FontWeight.Medium) }
     }

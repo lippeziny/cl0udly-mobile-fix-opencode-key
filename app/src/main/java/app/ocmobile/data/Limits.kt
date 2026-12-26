@@ -16,11 +16,17 @@ object Limits {
     /** Whether an error is about a used-up allowance rather than something broken. */
     fun isLimit(name: String?, message: String): Boolean = re.containsMatchIn(message) || name?.contains("RateLimit", true) == true
 
-    /** Another free model to go on with: (provider, model, its name), never the current one; [avoid] skips a provider whose allowance is gone. */
-    fun nextFree(avoid: String? = null): Triple<String, String, String>? {
+    /**
+     * Whether a free model that is being retried should be left for another: at once when its allowance is used up,
+     * after the third try when it just doesn't answer. OpenCode itself keeps trying the same one for hours.
+     */
+    fun leave(message: String, attempt: Int): Boolean = attempt >= 3 || isLimit(null, message)
+
+    /** Another free model to go on with: (provider, model, its name), never the current one; [avoid] skips a provider whose allowance is gone, [tried] single models ("provider/model"). */
+    fun nextFree(avoid: String? = null, tried: Set<String> = emptySet()): Triple<String, String, String>? {
         val p = Graph.prefs
         return Graph.catalog.providers.value.filter { it.id != avoid && it.id != FreeModels.POLLINATIONS_ID }.flatMap { pr -> pr.models.values.map { pr.id to it } }
-            .filter { (pid, m) -> !(pid == p.providerId && m.id == p.modelId) && Team.cost("$pid/${m.id}") == "free" }
+            .filter { (pid, m) -> "$pid/${m.id}" !in tried && !(pid == p.providerId && m.id == p.modelId) && Team.cost("$pid/${m.id}") == "free" }
             // the same provider first: its other free models often have their own allowance
             .sortedByDescending { it.first == p.providerId }
             .firstOrNull()?.let { (pid, m) -> Triple(pid, m.id, m.name.ifBlank { m.id }) }

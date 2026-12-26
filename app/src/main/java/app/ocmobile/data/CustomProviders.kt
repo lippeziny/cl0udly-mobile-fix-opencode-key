@@ -124,6 +124,32 @@ object CustomProviders {
     }
 
     /**
+     * Model ids typed by hand for any connected provider, also a built-in one (OpenAI, OpenRouter…): a model the
+     * catalogue doesn't list yet, or one your plan has under another name. Added to that provider in the config.
+     */
+    suspend fun addModels(providerId: String, ids: List<String>) {
+        if (ids.isEmpty()) return
+        Graph.api.patchGlobalConfig(buildJsonObject {
+            putJsonObject("provider") {
+                putJsonObject(providerId) {
+                    putJsonObject("models") {
+                        ids.forEach { mid ->
+                            putJsonObject(mid) {
+                                put("name", mid); put("tool_call", true)
+                                if (thinks(mid)) put("reasoning", true)
+                                if (sees(mid)) seeing()
+                                limit()
+                            }
+                        }
+                    }
+                }
+            }
+        })
+        runCatching { Graph.api.disposeAll() }
+        runCatching { Graph.catalog.refresh() }
+    }
+
+    /**
      * Models that think before answering, by their id: GPT-5 and later, o-series, DeepSeek, Qwen, Kimi, GLM,
      * Grok, Claude, Gemini 2.5+. A server is only asked for a level when the model is marked, so a wrong
      * guess for an unknown id costs nothing.
@@ -178,15 +204,29 @@ object CustomProviders {
             }
         }
         if (patch.isEmpty()) return
-        Graph.api.patchGlobalConfig(buildJsonObject { put("provider", patch) })
         // the reload cuts off a reply in progress ("All fibers interrupted without error"), and this runs as the
-        // server comes up, right when a chat may be resuming: wait until every chat is idle, up to ten minutes,
-        // else the patch is read on the next server start
-        Graph.scope.launch {
-            kotlinx.coroutines.withTimeoutOrNull(600_000) { Graph.chats.statuses.first { s -> s.values.none { it == "busy" || it == "retry" } } } ?: return@launch
-            runCatching { Graph.api.disposeAll() }
-            runCatching { Graph.catalog.refresh() }
-        }
+        // server comes up, right when a chat may be resuming: it waits until every chat is idle
+        Graph.scope.launch { if (Graph.api.patchWhenQuiet(buildJsonObject { put("provider", patch) })) runCatching { Graph.catalog.refresh() } }
+    }
+
+    /** The address a provider was given in the config, null when it uses its own default one. */
+    suspend fun baseUrl(id: String): String? =
+        ((((Graph.api.config()["provider"] as? JsonObject)?.get(id) as? JsonObject)?.get("options") as? JsonObject)?.get("baseURL") as? JsonPrimitive)?.content
+
+    /**
+     * A connected provider's address and key changed in place, models kept: empty means leave it as it is. Your
+     * own servers keep the key in the config, built-in providers in OpenCode's sign-ins.
+     */
+    suspend fun edit(id: String, base: String, key: String) {
+        val custom = isCustom(id, runCatching { Graph.api.config() }.getOrNull())
+        if (base.isNotBlank() || custom && key.isNotBlank()) Graph.api.patchGlobalConfig(buildJsonObject {
+            putJsonObject("provider") { putJsonObject(id) { putJsonObject("options") {
+                if (base.isNotBlank()) put("baseURL", base.trim().trimEnd('/').let { if (it.startsWith("http")) it else "http://$it" })
+                if (custom && key.isNotBlank()) put("apiKey", key.trim())
+            } } }
+        })
+        if (!custom && key.isNotBlank()) Graph.api.setApiKey(id, key.trim())
+        if (custom && key.isNotBlank()) runCatching { KeyHistory.remember(id, key) }
     }
 
     /** OpenCode merges config patches, so a provider can't be deleted from it: it is switched off instead. */
@@ -195,6 +235,13 @@ object CustomProviders {
         Graph.api.patchGlobalConfig(buildJsonObject { putJsonArray("disabled_providers") { off.forEach { add(JsonPrimitive(it)) } } })
         runCatching { Graph.api.disposeAll() }
         runCatching { Graph.catalog.refresh() }
+    }
+
+    /** Back on after a new key or sign-in: a provider disconnected earlier stays in disabled_providers otherwise. */
+    suspend fun enable(id: String) {
+        val off = disabledList()
+        if (id !in off) return
+        Graph.api.patchGlobalConfig(buildJsonObject { putJsonArray("disabled_providers") { off.filter { it != id }.forEach { add(JsonPrimitive(it)) } } })
     }
 
     /** The providers added here (they carry our mark), switched-off ones left out. */

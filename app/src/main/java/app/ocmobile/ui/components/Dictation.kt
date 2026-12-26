@@ -40,6 +40,7 @@ import androidx.core.content.ContextCompat
 import app.ocmobile.Graph
 import app.ocmobile.data.Speech
 import app.ocmobile.ui.theme.Ic
+import app.ocmobile.ui.theme.Mo
 import app.ocmobile.ui.theme.Oc
 import kotlinx.coroutines.delay
 
@@ -61,6 +62,9 @@ class Dictation(private val ctx: Context) {
         private set
     private var rec: SpeechRecognizer? = null
     private var lastPush = 0L
+    /** When the last level came in, for the bars to glide between steps. */
+    var pushedAt = 0L
+        private set
 
     val text get() = listOf(done, partial).filter { it.isNotBlank() }.joinToString(" ")
 
@@ -97,6 +101,7 @@ class Dictation(private val ctx: Context) {
         if (now - lastPush < 55) { levels[levels.lastIndex] = maxOf(levels.last(), v); return }
         lastPush = now
         levels.removeAt(0); levels.add(v)
+        pushedAt = now
     }
 
     private var retried = 0
@@ -162,13 +167,40 @@ fun DictationBar(d: Dictation, onCancel: () -> Unit, onDone: () -> Unit, onSend:
         IconBtn(Ic.Close, onCancel, size = 40.dp, bg = c.surfaceHigh, tint = c.textDim)
         Spacer(Modifier.width(12.dp))
         val bar = c.text
+        // the voice as a soft ribbon of bars: they grow out of dots from the middle when it starts, glide left
+        // instead of jumping a step, ease toward each new level, and breathe a little while you are quiet
+        val grow = remember { androidx.compose.animation.core.Animatable(0f) }
+        LaunchedEffect(Unit) { grow.animateTo(1f, androidx.compose.animation.core.tween(Mo.SCREEN, easing = Mo.Out)) }
+        val shown = remember { FloatArray(d.levels.size) }
+        var frame by remember { mutableLongStateOf(0L) }
+        LaunchedEffect(d.active) {
+            var seen = d.pushedAt
+            while (d.active) androidx.compose.runtime.withFrameMillis {
+                // a new level came in: the bars moved one step left, so do the eased heights
+                if (d.pushedAt != seen) { seen = d.pushedAt; System.arraycopy(shown, 1, shown, 0, shown.size - 1) }
+                for (i in shown.indices) shown[i] += ((d.levels.getOrElse(i) { 0f }) - shown[i]) * 0.35f
+                frame = System.currentTimeMillis()
+            }
+        }
         Canvas(Modifier.weight(1f).height(32.dp)) {
-            val n = d.levels.size
+            val t = frame
+            val n = shown.size
             val step = size.width / n
             val w = (step * 0.5f).coerceAtMost(4.dp.toPx())
-            d.levels.forEachIndexed { i, v ->
+            // part of a step already travelled since the last level came in
+            val glide = ((t - d.pushedAt).coerceIn(0L, 55L) / 55f) * step
+            val mid = (n - 1) / 2f
+            for (i in 0 until n) {
+                val fromMid = kotlin.math.abs(i - mid) / mid
+                val g = ((grow.value * 1.4f - fromMid * 0.4f)).coerceIn(0f, 1f)
+                val breath = 0.06f + 0.05f * ((kotlin.math.sin(t / 260.0 + i * 0.45).toFloat() + 1f) / 2f)
+                val v = maxOf(shown[i], breath) * g
                 val h = (size.height * v).coerceAtLeast(w)
-                drawRoundRect(bar.copy(alpha = 0.35f + 0.65f * (i.toFloat() / n)), Offset(i * step + (step - w) / 2, (size.height - h) / 2), Size(w, h), CornerRadius(w / 2))
+                val x = i * step + (step - w) / 2 - glide + step
+                if (x < -w || x > size.width) continue
+                // the edges fade so bars slide in and out rather than pop
+                val edge = (minOf(x, size.width - x - w) / (step * 3)).coerceIn(0f, 1f)
+                drawRoundRect(bar.copy(alpha = (0.35f + 0.65f * (i.toFloat() / n)) * edge), Offset(x, (size.height - h) / 2), Size(w, h), CornerRadius(w / 2))
             }
         }
         Spacer(Modifier.width(10.dp))

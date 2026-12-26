@@ -43,8 +43,14 @@ data class UsageSnapshot(
     val tracked: Int,
     /** Cost per day for the last 14 days, oldest first (today last). */
     val daily: List<Double> = emptyList(),
-    /** When Go's own limits were last read from opencode.ai; null while the windows are the app's estimate. */
+    /** When the plan's own limits were last read; null while the windows are the app's estimate. */
     val officialAt: Long? = null,
+    /** Whose limits these are: the provider of the model in use, or the ones picked by hand. */
+    val provider: String = "",
+    /** The plan's name as shown ("OpenCode Go", "ChatGPT", "Claude", "GitHub Copilot", or the provider's). */
+    val planName: String = "",
+    /** Where the plan's own numbers come from ("opencode.ai", "chatgpt.com"…); empty for the estimate. */
+    val source: String = "",
 )
 
 /**
@@ -64,9 +70,10 @@ class UsageTracker(
     private val file = File(ctx.filesDir, "usage.json")
     private val recs = LinkedHashMap<String, Rec>()
     private val backfilled = HashMap<String, Long>()
-    /** OpenCode Go's own numbers ("5h", "week", "month" to percent and reset time); null until read or without a Go key. */
-    @Volatile private var official: Map<String, Pair<Double, Long?>>? = null
-    @Volatile private var officialRead: Long? = null
+    /** A plan's own numbers: window ("5h", "week", "month") to percent and reset time, read at [read]. */
+    private data class Plan(val name: String, val source: String, val windows: Map<String, Pair<Double, Long?>>, val read: Long)
+    /** By provider id; only providers signed in with a plan that tells its limits (Go key, ChatGPT, Claude, Copilot). */
+    @Volatile private var official: Map<String, Plan> = emptyMap()
     private var officialAt = 0L
     val snapshot = MutableStateFlow(compute())
     val refreshing = MutableStateFlow(false)
@@ -74,6 +81,7 @@ class UsageTracker(
     fun start() {
         load()
         snapshot.value = compute()
+        prefs.onProviderChanged = { snapshot.value = compute(); refreshOfficial(force = true) }
         Graph.scope.launch {
             events.events.collect { e ->
                 if (e.type == "message.updated") e.props.obj("info")?.let { if (!Graph.devices.isRemote) record(it); if (it.obj("time")?.long("completed") != null) refreshOfficial() }
@@ -101,29 +109,66 @@ class UsageTracker(
     }
 
     /**
-     * The real Go limits, the ones the console shows: GET zen/go/v1/usage with the Go key from OpenCode's
-     * auth.json on this phone (also while working with a computer: the allowance belongs to the key, not the server).
-     * At most once a minute; without a key or a network the counted numbers stay.
+     * The plans' own limits, the numbers their sites show, with the sign-in OpenCode keeps in auth.json on this
+     * phone (also while working with a computer: the allowance belongs to the account, not the server):
+     * OpenCode Go (zen/go/v1/usage), ChatGPT signed in through the browser (the same call Codex makes for /status),
+     * Claude Pro/Max (api/oauth/usage), GitHub Copilot (copilot_internal/user). At most once a minute; an expired
+     * sign-in or no network leaves that plan to the estimate.
      */
     fun refreshOfficial(force: Boolean = false) {
         val now = System.currentTimeMillis()
         if (!force && now - officialAt < 60_000) return
         officialAt = now
         Graph.scope.launch(Dispatchers.IO) {
-            runCatching {
-                val key = (OcJson.parseToJsonElement(Graph.paths.host("/root/.local/share/opencode/auth.json").readText()) as JsonObject)
-                    .obj("opencode-go")?.str("key")?.takeIf { it.isNotBlank() } ?: return@runCatching
-                val req = okhttp3.Request.Builder().url("https://opencode.ai/zen/go/v1/usage")
-                    .header("Authorization", "Bearer $key").header("User-Agent", "cl0udly").build()
-                val body = api.http.newCall(req).execute().use { if (it.isSuccessful) it.body?.string() else null } ?: return@runCatching
-                val u = (OcJson.parseToJsonElement(body) as JsonObject).obj("usage") ?: return@runCatching
-                fun w(k: String) = u.obj(k)?.let { o -> (o.dbl("percent") ?: return@let null) to o.str("resetsAt")?.let { t -> runCatching { java.time.Instant.parse(t).toEpochMilli() }.getOrNull() } }
-                officialRead = System.currentTimeMillis()
-                official = listOfNotNull(w("rolling")?.let { "5h" to it }, w("weekly")?.let { "week" to it }, w("monthly")?.let { "month" to it }).toMap()
-                snapshot.value = compute()
+            val auth = runCatching { OcJson.parseToJsonElement(Graph.paths.host("/root/.local/share/opencode/auth.json").readText()) as JsonObject }.getOrNull() ?: return@launch
+            fun get(url: String, vararg headers: Pair<String, String>): JsonObject? = runCatching {
+                val req = okhttp3.Request.Builder().url(url).header("User-Agent", "cl0udly").apply { headers.forEach { (k, v) -> header(k, v) } }.build()
+                api.http.newCall(req).execute().use { if (it.isSuccessful) it.body?.string() else null }?.let { OcJson.parseToJsonElement(it) as? JsonObject }
+            }.getOrNull()
+            fun iso(t: String?) = t?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
+            val read = System.currentTimeMillis()
+            val found = HashMap<String, Plan>()
+            auth.obj("opencode-go")?.str("key")?.takeIf { it.isNotBlank() }?.let { key ->
+                get("https://opencode.ai/zen/go/v1/usage", "Authorization" to "Bearer $key")?.obj("usage")?.let { u ->
+                    fun w(k: String) = u.obj(k)?.let { o -> (o.dbl("percent") ?: return@let null) to iso(o.str("resetsAt")) }
+                    found["opencode-go"] = Plan("OpenCode Go", "opencode.ai", listOfNotNull(w("rolling")?.let { "5h" to it }, w("weekly")?.let { "week" to it }, w("monthly")?.let { "month" to it }).toMap(), read) // i18n-ignore
+                }
             }
+            auth.obj("openai")?.takeIf { it.str("type") == "oauth" }?.let { a ->
+                val token = a.str("access") ?: return@let
+                val acct = a.str("accountId") ?: a.str("account_id")
+                val r = get("https://chatgpt.com/backend-api/wham/usage", *listOfNotNull("Authorization" to "Bearer $token", acct?.let { "ChatGPT-Account-Id" to it }).toTypedArray())?.obj("rate_limit") ?: return@let // i18n-ignore
+                fun w(k: String) = r.obj(k)?.let { o ->
+                    val pct = o.dbl("used_percent") ?: return@let null
+                    val reset = o.long("reset_at")?.let { it * 1000 } ?: o.long("reset_after_seconds")?.let { read + it * 1000 }
+                    // the window's own length decides where it goes: 5 hours, or a week
+                    val len = o.long("limit_window_seconds") ?: 0
+                    (if (len in 1..(24 * 3600)) "5h" else "week") to (pct to reset)
+                }
+                found["openai"] = Plan("ChatGPT", "chatgpt.com", listOfNotNull(w("primary_window"), w("secondary_window")).toMap(), read) // i18n-ignore
+            }
+            auth.obj("anthropic")?.takeIf { it.str("type") == "oauth" }?.let { a ->
+                val token = a.str("access") ?: return@let
+                val u = get("https://api.anthropic.com/api/oauth/usage", "Authorization" to "Bearer $token", "anthropic-beta" to "oauth-2025-04-20") ?: return@let
+                fun w(k: String) = u.obj(k)?.let { o -> (o.dbl("utilization") ?: return@let null) to iso(o.str("resets_at")) }
+                found["anthropic"] = Plan("Claude", "claude.ai", listOfNotNull(w("five_hour")?.let { "5h" to it }, w("seven_day")?.let { "week" to it }).toMap(), read) // i18n-ignore
+            }
+            auth.obj("github-copilot")?.takeIf { it.str("type") == "oauth" }?.let { a ->
+                val gh = a.str("refresh") ?: return@let
+                val u = get("https://api.github.com/copilot_internal/user", "Authorization" to "token $gh", "Accept" to "application/json") ?: return@let
+                val q = u.obj("quota_snapshots")?.obj("premium_interactions") ?: return@let
+                if (q.str("unlimited") == "true") return@let
+                val left = q.dbl("percent_remaining") ?: return@let
+                val reset = u.str("quota_reset_date")?.let { d -> runCatching { java.time.LocalDate.parse(d).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli() }.getOrNull() }
+                found["github-copilot"] = Plan("GitHub Copilot", "GitHub", mapOf("month" to ((100.0 - left).coerceIn(0.0, 100.0) to reset)), read) // i18n-ignore
+            }
+            official = found
+            snapshot.value = compute()
         }
     }
+
+    /** Whose limits to show: the provider of the model in use, unless providers were picked by hand. */
+    private fun planProvider(): String = prefs.providerId.ifBlank { "opencode-go" }
 
     /** List price of a reply from the model's per-1M prices; 0 when the catalog has none. */
     private fun estimate(provider: String, model: String?, t: JsonObject?): Double {
@@ -168,14 +213,20 @@ class UsageTracker(
     }
 
     fun compute(now: Long = System.currentTimeMillis()): UsageSnapshot {
-        val counted = prefs.limitProviders.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val auto = prefs.limitAuto
+        val prov = if (auto) planProvider() else ""
+        val counted = if (auto) setOf(prov) else prefs.limitProviders.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         val relevant = recs.values.filter { counted.isEmpty() || it.provider in counted }
-        val useOfficial = official != null && ("opencode-go" in counted || counted.isEmpty())
+        val plan = if (auto) official[prov] else official["opencode-go"]?.takeIf { "opencode-go" in counted || counted.isEmpty() }
+        // dollar allowances only mean something for Go (and for limits set by hand); other plans without numbers of
+        // their own show what was spent, without a bar against a made-up limit
+        val dollars = !auto || prov == "opencode-go"
         fun window(label: String, ms: Long, limit: Double): UsageWindow {
-            // Go's own percent when it has been read: the counter only sees replies that went through this server
-            if (useOfficial) official?.get(label)?.let { (pct, reset) -> return UsageWindow(label, pct, 100.0, reset, official = true) }
+            // the plan's own percent when it has been read: the counter only sees replies that went through this server
+            if (plan != null) return plan.windows[label]?.let { (pct, reset) -> UsageWindow(label, pct, 100.0, reset, official = true) }
+                ?: UsageWindow(label, 0.0, 0.0, null, official = true)
             val inWin = relevant.filter { it.t > now - ms }
-            return UsageWindow(label, inWin.sumOf { it.cost }, limit, inWin.minOfOrNull { it.t }?.plus(ms))
+            return UsageWindow(label, inWin.sumOf { it.cost }, if (dollars) limit else 0.0, inWin.minOfOrNull { it.t }?.plus(ms))
         }
         val monthRecs = recs.values.filter { it.t > now - 30 * DAY }
         val byModel = monthRecs.groupBy { it.provider to it.model }.map { (k, v) ->
@@ -188,7 +239,10 @@ class UsageTracker(
             byModel = byModel,
             totalMonth = monthRecs.sumOf { it.cost },
             tracked = recs.size,
-            officialAt = if (useOfficial) officialRead else null,
+            officialAt = plan?.read,
+            provider = if (auto) prov else counted.joinToString(","),
+            planName = plan?.name ?: if (auto) Graph.catalog.providerName(prov) else "",
+            source = plan?.source.orEmpty(),
             daily = run {
                 val zone = java.time.ZoneId.systemDefault()
                 val today = java.time.LocalDate.now(zone)

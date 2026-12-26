@@ -26,6 +26,7 @@ import app.ocmobile.R
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -79,7 +80,13 @@ object PhoneBridge {
             b.joinToString("") { "%02x".format(it) }.also { Graph.prefs.phoneToken = it }
         }
 
-    fun previewUrl(guestPath: String) = "http://127.0.0.1:$PORT/preview/$token/" + guestPath.trimStart('/')
+    /**
+     * The preview's own key, not [token]: a previewed page sees its address, and with the main token its scripts
+     * (or a CDN's) could call the phone tools or the model pass-through. New on every app start.
+     */
+    private val viewToken: String by lazy { ByteArray(12).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) } }
+
+    fun previewUrl(guestPath: String) = "http://127.0.0.1:$PORT/preview/$viewToken/" + guestPath.trimStart('/')
 
     fun start() {
         if (server != null) return
@@ -114,8 +121,23 @@ object PhoneBridge {
             put("type", "remote"); put("url", url); put("enabled", on)
             putJsonObject("headers") { put("Authorization", "Bearer $token") }
         }
-        runCatching { Graph.api.patchGlobalConfig(buildJsonObject { putJsonObject("mcp") { put(NAME, block) } }) }
+        if (!Graph.api.patchWhenQuiet(buildJsonObject { putJsonObject("mcp") { put(NAME, block) } })) return
         runCatching { if (on) Graph.api.mcpConnect(NAME) else Graph.api.mcpDisconnect(NAME) }
+    }
+
+    /**
+     * A fresh install: the phone tools are in the config before the server first reads it. Added after, they made it
+     * reload in its first seconds, right when the first message goes out.
+     */
+    fun seedConfig() {
+        runCatching {
+            val f = Graph.paths.host("/root/.config/opencode/opencode.jsonc")
+            if (f.exists() || File(f.parentFile, "opencode.json").exists() || !Graph.prefs.phoneTools) return
+            f.parentFile?.mkdirs()
+            f.writeText(org.json.JSONObject().put("\$schema", "https://opencode.ai/config.json").put("mcp", org.json.JSONObject().put(NAME,
+                org.json.JSONObject().put("type", "remote").put("url", "http://127.0.0.1:$PORT/mcp").put("enabled", true)
+                    .put("headers", org.json.JSONObject().put("Authorization", "Bearer $token")))).toString(2))
+        }
     }
 
     // ---------- HTTP ----------
@@ -127,13 +149,14 @@ object PhoneBridge {
         val lines = head.split("\r\n")
         val (method, rawPath) = lines.first().split(" ").let { (it.getOrNull(0) ?: "") to (it.getOrNull(1) ?: "/") }
         val headers = lines.drop(1).mapNotNull { l -> l.indexOf(':').takeIf { it > 0 }?.let { l.substring(0, it).trim().lowercase() to l.substring(it + 1).trim() } }.toMap()
-        val len = headers["content-length"]?.toIntOrNull() ?: 0
+        // any app on the phone can reach localhost: a made-up length must not make us allocate gigabytes
+        val len = (headers["content-length"]?.toIntOrNull() ?: 0).coerceIn(0, 48 * 1024 * 1024)
         val body = ByteArray(len).also { var off = 0; while (off < len) { val n = inp.read(it, off, len - off); if (n < 0) break; off += n } }
         val out = sock.getOutputStream()
         val path = rawPath.substringBefore('?')
         when {
             path == "/mcp" && method == "POST" -> {
-                if (headers["authorization"] != "Bearer $token") return respond(out, 401, "text/plain", "unauthorized".toByteArray())
+                if (!java.security.MessageDigest.isEqual(headers["authorization"].orEmpty().toByteArray(), "Bearer $token".toByteArray())) return respond(out, 401, "text/plain", "unauthorized".toByteArray())
                 val reply = runCatching { handleRpc(String(body)) }.getOrElse { rpcError(JsonNull, -32700, it.message ?: "parse error") }
                 if (reply == null) respond(out, 202, "text/plain", ByteArray(0))
                 else respond(out, 200, "application/json", reply.toString().toByteArray())
@@ -143,7 +166,7 @@ object PhoneBridge {
                 val rest = rawPath.removePrefix("/llm/$token/")
                 ToolCallFix.forward(out, method, rest.substringBefore('/'), "/" + rest.substringAfter('/', ""), headers, body)
             }
-            path.startsWith("/preview/$token/") && method == "GET" -> servePreview(out, Uri.decode(path.removePrefix("/preview/$token")))
+            path.startsWith("/preview/$viewToken/") && method == "GET" -> servePreview(out, Uri.decode(path.removePrefix("/preview/$viewToken")))
             else -> respond(out, 404, "text/plain", "not found".toByteArray())
         }
     }
@@ -174,12 +197,20 @@ object PhoneBridge {
     )
 
     private fun servePreview(out: OutputStream, guest: String) {
+        // only projects and temp files, never hidden folders: ~/.local/share/opencode/auth.json holds the API keys
+        // and any script on a previewed page can ask this server for files
+        val segs = guest.split('/').filter { it.isNotEmpty() }
+        if (segs.firstOrNull() !in setOf("root", "tmp") || segs.any { it.startsWith(".") }) return respond(out, 404, "text/plain", ByteArray(0))
         val root = Graph.paths.host("/").canonicalFile
         var f = Graph.paths.host(guest).canonicalFile
-        if (!f.path.startsWith(root.path)) return respond(out, 404, "text/plain", ByteArray(0))
+        if (!f.path.startsWith(root.path + File.separator)) return respond(out, 404, "text/plain", ByteArray(0))
+        // a link inside a project must not lead the preview into a hidden folder either (auth.json is in one)
+        if (f.path.removePrefix(root.path).split(File.separator).any { it.startsWith(".") }) return respond(out, 404, "text/plain", ByteArray(0))
         if (f.isDirectory) f = File(f, "index.html")
         if (!f.isFile) return respond(out, 404, "text/plain", "not found".toByteArray())
-        respond(out, 200, mime[f.extension.lowercase()] ?: "application/octet-stream", f.readBytes())
+        // piece by piece: a video read whole ran the app out of memory
+        out.write("HTTP/1.1 200 OK\r\nContent-Type: ${mime[f.extension.lowercase()] ?: "application/octet-stream"}\r\nContent-Length: ${f.length()}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n".toByteArray())
+        f.inputStream().use { it.copyTo(out, 1 shl 16) }; out.flush()
     }
 
     // ---------- MCP ----------
@@ -202,7 +233,7 @@ object PhoneBridge {
                 put("protocolVersion", params["protocolVersion"] ?: JsonPrimitive("2025-03-26"))
                 putJsonObject("capabilities") { putJsonObject("tools") { put("listChanged", false) } }
                 putJsonObject("serverInfo") { put("name", "opencode-mobile-phone"); put("version", "1.0") }
-                put("instructions", "Tools that act on the user's Android phone, which also runs this OpenCode server. Use them when the user asks for something on the phone itself: notifications, the clipboard, photos, saving files to Downloads, opening links or previewing a site.")
+                put("instructions", "Tools that act on the user's Android phone, which also runs this OpenCode server. Use them when the user asks for something on the phone itself: notifications, the clipboard, photos, saving files to Downloads, opening links or previewing a site; to put a widget on the home screen; and for the settings of cl0udly, the app they talk to you in.")
             })
             "ping" -> rpcResult(id, JsonObject(emptyMap()))
             "tools/list" -> rpcResult(id, buildJsonObject {
@@ -241,6 +272,20 @@ object PhoneBridge {
 
     private fun needOpen() { if (!Graph.chats.foreground) error("Android only allows this while OpenCode is open on the screen. Ask the user to open the app and try again.") }
 
+    /**
+     * What the agent may not do on the phone by itself (#37): reading the clipboard (it can hold a password) and
+     * leaving the app for a link. The user answers in the app; no answer in a minute is a no.
+     */
+    class Ask(val what: String, val detail: String, val answer: kotlinx.coroutines.CompletableDeferred<Boolean>, val raw: Boolean = false)
+    val asking = kotlinx.coroutines.flow.MutableStateFlow<Ask?>(null)
+    private val askTurn = kotlinx.coroutines.sync.Mutex()
+    /** One question at a time: a second one replaced the first on the screen, which then waited out its minute. */
+    private suspend fun allowed(what: String, detail: String, raw: Boolean = false): Boolean = askTurn.withLock {
+        val a = Ask(what, detail, kotlinx.coroutines.CompletableDeferred(), raw)
+        asking.value = a
+        try { kotlinx.coroutines.withTimeoutOrNull(60_000) { a.answer.await() } == true } finally { if (asking.value === a) asking.value = null }
+    }
+
     val all: List<Tool> by lazy {
         listOf(
             Tool("notify", "Notification", "Show a notification on the phone right now.",
@@ -250,6 +295,7 @@ object PhoneBridge {
             },
             Tool("clipboard_read", "Read clipboard", "Read the text currently on the phone's clipboard.", schema()) {
                 needOpen()
+                if (!allowed("Read your clipboard", "The agent wants to see what you copied last.")) error("The user didn't allow reading the clipboard.")
                 withContext(Dispatchers.Main) {
                     ctx.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()
                 }?.takeIf { it.isNotEmpty() } ?: "The clipboard is empty."
@@ -266,6 +312,7 @@ object PhoneBridge {
             Tool("open_url", "Links", "Open a link on the phone (browser or the app that handles it).",
                 schema(listOf("url"), "url" to ("string" to "http(s), tel:, mailto:, geo: …"))) { a ->
                 needOpen()
+                if (!allowed("Open a link", a.s("url").orEmpty().take(300), raw = true)) error("The user didn't allow opening it.")
                 withContext(Dispatchers.Main) { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(a.s("url"))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 "Opened."
             },
@@ -276,6 +323,13 @@ object PhoneBridge {
                 Graph.chats.openRequest.value = "route:preview:$url"
                 "The preview is open in the app."
             },
+            Tool(Widgets.TOOL, Widgets.TITLE, "Make or update a widget for the phone's home screen: any idea, drawn by a web page you write. Read the home-widget skill first. Write the page to /root/widgets/<name>/index.html, then call this. The user gets it in the chat with a button that puts it on the home screen. To change a widget, edit its file and call this again with the same path: it changes on the home screen by itself. Find widgets from other chats with home_widgets.",
+                schema(listOf("path", "title"), "path" to ("string" to "Absolute path of the .html file"), "title" to ("string" to "Its name for the user, two or three words"),
+                    "size" to ("string" to "small (2x2 cells), wide (4x2, the default) or large (4x4)"), "refresh_minutes" to ("integer" to "Draw it again this often, 15 at least; 0 (the default) when nothing on it changes by itself"),
+                    "pack" to ("string" to "Only for a set of widgets made together: the set's name, the same for each"))) { a ->
+                Widgets.make(a.s("path") ?: error("path is required"), a.s("title").orEmpty(), a.s("size"), a.i("refresh_minutes"), a.s("pack"))
+            },
+            Tool(Widgets.LIST, "Your widgets", "List the home screen widgets made so far: name, path of the page, size, pack, settings. Call it first when the user wants a widget changed.", schema()) { Widgets.describe() },
             Tool("share", "Share", "Open Android's share sheet with text so the user can send it to any app (Telegram, mail…).",
                 schema(listOf("text"), "text" to ("string" to "Text to share"))) { a ->
                 needOpen()
@@ -283,8 +337,22 @@ object PhoneBridge {
                 withContext(Dispatchers.Main) { ctx.startActivity(Intent.createChooser(send, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 "The share sheet is open."
             },
+            Tool(AppControl.READ, "See the app's settings", "List cl0udly's own settings (the app you live in): name, where it is, current value, allowed values, and the app's screens. Call it before changing or showing one you don't know the id of.",
+                schema(emptyList(), "about" to ("string" to "Optional words to narrow the list, e.g. \"text size\""))) { a -> AppControl.describe(a.s("about").orEmpty()) },
+            Tool(AppControl.CHANGE, "Change the app's settings", "Change one of cl0udly's own settings when the user asks for it. They see it in the chat as a row with a live switch.",
+                schema(listOf("setting", "value"), "setting" to ("string" to "Its id, e.g. text_size"), "value" to ("string" to "The new value: on or off for a switch, else one of its values"))) { a ->
+                AppControl.change(a.s("setting") ?: error("setting is required"), a.s("value") ?: error("value is required")) { what, detail ->
+                    needOpen()
+                    allowed(what, detail, raw = true)
+                }
+            },
+            Tool(AppControl.SHOW, "Show a setting in the chat", "Show the user one of cl0udly's settings with its live switch, or a button to one of its screens, right in the chat. For \"where is…\" and \"how do I turn on…\".",
+                schema(listOf("what"), "what" to ("string" to "The setting's id or the screen's name"))) { a -> AppControl.show(a.s("what") ?: error("what is required")) },
         )
     }
+
+    /** The agent has the app's settings at hand: phone tools are on, on this phone's own server, and these weren't turned off. */
+    fun appTools() = Graph.prefs.phoneTools && !Graph.devices.isRemote && AppControl.TOOLS.all { t -> enabledTools().any { it.name == t } }
 
     fun enabledTools(): List<Tool> {
         val off = Graph.prefs.phoneToolsOff.split(',').filter { it.isNotBlank() }.toSet()

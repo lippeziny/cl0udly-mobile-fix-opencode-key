@@ -120,6 +120,13 @@ fun PermissionsScreen(nav: Nav) {
                     size = 14.sp, color = c.textDim, modifier = Modifier.padding(top = 10.dp), lineHeight = 20.sp,
                 )
             }
+            Spacer(Modifier.height(12.dp))
+            SettingsGroup {
+                var auto by remember { mutableStateOf(Graph.prefs.questionAuto) }
+                SettingsRow("Answer questions by itself", subtitle = "When a question waits 10 minutes with no answer, the agent picks the best option and goes on", icon = Ic.Clock, trailing = {
+                    app.ocmobile.ui.components.OcSwitch(auto) { auto = it; Graph.prefs.questionAuto = it }
+                })
+            }
             SectionLabel("Global rules (opencode.json)")
             listOf("edit" to "File edits", "bash" to "Shell commands", "webfetch" to "Web fetch", "external_directory" to "Outside the project").forEach { (k, label) ->
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {

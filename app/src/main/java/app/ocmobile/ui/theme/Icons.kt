@@ -8,8 +8,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
 
-/** What TalkBack reads for a button with this icon (English, like the rest of the interface). Null: decorative. */
-fun iconLabel(v: ImageVector): String? = when (v.name) {
+/** What TalkBack reads for a button with this icon, in the app's language. Null: decorative. */
+fun iconLabel(v: ImageVector): String? = iconLabelEn(v)?.let { app.ocmobile.data.I18n.t(it) }
+
+private fun iconLabelEn(v: ImageVector): String? = when (v.name) {
     "menu" -> "Menu"; "close" -> "Close"; "plus" -> "New"; "back" -> "Back"; "up" -> "Send"; "stop" -> "Stop"
     "search" -> "Search"; "edit" -> "New chat"; "chev_d" -> "Scroll down"; "more" -> "More"; "copy" -> "Copy"
     "share" -> "Share"; "volume" -> "Read aloud"; "refresh" -> "Retry"; "mic" -> "Dictate"; "waveform" -> "Voice mode"
@@ -59,6 +61,7 @@ object Ic {
     val Sliders by lazy { icon("sliders", "M4 21v-7", "M4 10V3", "M12 21v-9", "M12 8V3", "M20 21v-5", "M20 12V3", "M1 14h6", "M9 8h6", "M17 16h6") }
     val Clock by lazy { icon("clock", CIRCLE, "M12 7v5l3 2") }
     val Code by lazy { icon("code", "M16 18l6-6-6-6", "M8 6l-6 6 6 6") }
+    val Drive by lazy { icon("drive", "M3 13h18v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z", "M3 13l3-8h12l3 8", "M7 17h.01", "M11 17h.01") }
     val Folder by lazy { icon("folder", "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z") }
     val Image by lazy { icon("image", "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", "M8.5 7.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3z", "M21 15l-5-5L5 21") }
     val FileUp by lazy { icon("file_up", "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z", "M14 3v5h5", "M12 17v-6", "M9 13l3-3 3 3") }

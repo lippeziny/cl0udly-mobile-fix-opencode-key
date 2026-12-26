@@ -108,23 +108,28 @@ fun CodeScreen(nav: Nav, onMenu: () -> Unit) {
     Box(Modifier.fillMaxSize().screenBackdrop("CodeScreen1")) {
         Column(Modifier.fillMaxSize()) {
             TopBar("Remote devices", left = { app.ocmobile.ui.components.MenuBtn(onMenu) }, right = { IconBtn(Ic.Clock2, { nav.push(Route.Recents) }) })
-            LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 120.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                item { Txt("Devices", Modifier.padding(start = 8.dp, top = 8.dp), size = 16.sp, color = c.textDim) }
+            LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 120.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // the devices as one quiet group, like settings: which one this screen works with, and whether it answers
+                item { Txt("Devices", Modifier.padding(start = 8.dp, top = 8.dp), size = 14.sp, color = c.textDim) }
                 item {
-                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        DeviceChip("This phone", connected && activeId.isEmpty(), activeId.isEmpty(), Ic.Phone, { Graph.devices.select("") }, {})
+                    app.ocmobile.ui.components.SettingsGroup {
+                        DeviceRow("This phone", app.ocmobile.data.I18n.t("Local server"), connected && activeId.isEmpty(), activeId.isEmpty(), Ic.Phone, { Graph.devices.select("") }, {})
                         devices.forEach { d ->
-                            DeviceChip(d.name, connected && activeId == d.id, activeId == d.id, Ic.Laptop, { switchTo(d) }, { deviceMenu = d }, connecting == d.id)
+                            DeviceRow(d.name, d.url.removePrefix("http://").removePrefix("https://"), connected && activeId == d.id, activeId == d.id, Ic.Laptop, { switchTo(d) }, { deviceMenu = d }, connecting == d.id)
                         }
                         Row(
-                            Modifier.clip(CircleShape).border(1.dp, c.border, CircleShape).tap(onClick = { addDevice = true }).height(52.dp).padding(horizontal = 20.dp),
+                            Modifier.fillMaxWidth().background(c.surface).tap(scale = 1f) { addDevice = true }.padding(horizontal = 18.dp, vertical = 15.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                        ) { Ico(Ic.Plus, size = 22.dp); Spacer(Modifier.width(10.dp)); Txt("Add device", size = 18.sp) }
+                        ) {
+                            Box(Modifier.size(36.dp).clip(CircleShape).border(1.dp, c.border, CircleShape), contentAlignment = Alignment.Center) { Ico(Ic.Plus, tint = c.textDim, size = 18.dp) }
+                            Spacer(Modifier.width(14.dp))
+                            Txt("Add a computer", size = 16.sp, color = c.textDim)
+                        }
                     }
                 }
                 item {
                     Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Txt("Sessions", Modifier.weight(1f), size = 16.sp, color = c.textDim)
+                        Txt("Sessions", Modifier.weight(1f), size = 14.sp, color = c.textDim)
                         Box {
                             Row(Modifier.clip(CircleShape).clickable { filterMenu = true }.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Txt(mapOf("all" to "All", "pinned" to "Pinned", "working" to "Working", "input" to "Needs input")[filter]!!, size = 16.sp, color = c.textDim)
@@ -171,21 +176,27 @@ fun CodeScreen(nav: Nav, onMenu: () -> Unit) {
 
 private fun Modifier.androidNavPad(): Modifier = this.then(Modifier.padding(bottom = 0.dp))
 
+/** A device in the group: its mark, name and address, and a dot that is filled while it answers. */
 @Composable
-private fun DeviceChip(name: String, online: Boolean, active: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit, onLong: () -> Unit, busy: Boolean = false) {
+private fun DeviceRow(name: String, sub: String, online: Boolean, active: Boolean, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit, onLong: () -> Unit, busy: Boolean = false) {
     val c = Oc.c
+    val bg by androidx.compose.animation.animateColorAsState(if (active) c.text.copy(alpha = 0.05f) else androidx.compose.ui.graphics.Color.Transparent, tween(Mo.SMALL, easing = Mo.Out), label = "device")
     Row(
-        Modifier.clip(CircleShape).background(if (active) c.surfaceHigh else androidx.compose.ui.graphics.Color.Transparent)
-            .border(1.dp, if (active) c.text.copy(alpha = .5f) else c.border, CircleShape)
-            .tap(onLongClick = onLong, onClick = onClick).height(52.dp).padding(horizontal = 20.dp),
+        Modifier.fillMaxWidth().background(c.surface).background(bg).tap(scale = 1f, onLongClick = onLong, onClick = onClick).padding(horizontal = 18.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Ico(icon, tint = if (active) c.text else c.textDim, size = 22.dp); Spacer(Modifier.width(10.dp))
-        Txt(name, size = 18.sp, maxLines = 1)
-        if (busy) { Spacer(Modifier.width(10.dp)); app.ocmobile.ui.components.Spinner(14.dp, stroke = 2.dp) }
-        else if (active) {
-            Spacer(Modifier.width(10.dp)); Box(Modifier.size(8.dp).clip(CircleShape).background(if (online) c.ok else c.danger))
-            if (!online) { Spacer(Modifier.width(6.dp)); Txt("Offline", size = 14.sp, color = c.danger) }
+        Box(Modifier.size(36.dp).clip(CircleShape).background(c.text.copy(alpha = if (active) 0.1f else 0.05f)), contentAlignment = Alignment.Center) {
+            Ico(icon, tint = if (active) c.text else c.textDim, size = 18.dp)
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Txt(name, size = 16.sp, maxLines = 1, weight = if (active) androidx.compose.ui.text.font.FontWeight.Medium else null)
+            Txt(if (active && !online && !busy) app.ocmobile.data.I18n.t("Offline") + ", " + sub else sub, size = 13.sp, color = c.textDim, maxLines = 1, raw = true)
+        }
+        when {
+            busy -> app.ocmobile.ui.components.Spinner(14.dp, stroke = 2.dp)
+            // filled ink: in use and answering; a ring: in use but not answering
+            active -> Box(Modifier.size(9.dp).clip(CircleShape).then(if (online) Modifier.background(c.text) else Modifier.border(1.5.dp, c.textDim, CircleShape)))
         }
     }
 }
@@ -195,38 +206,31 @@ private fun SessionCard(s: Session, status: String?, needInput: Set<String>, que
     val c = Oc.c
     var actions by remember { mutableStateOf(false) }
     val dir = s.directory.trimEnd('/').substringAfterLast('/').ifBlank { "/" }
+    val shape = Oc.round(18.dp)
     Column(
-        Modifier.fillMaxWidth().clip(Oc.round(30.dp)).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .22f)).border(1.dp, c.border.copy(alpha = .6f), Oc.round(30.dp))
-            .tap(scale = 0.985f, onLongClick = { actions = true }) { nav.openChat(s.id) }.padding(16.dp),
+        Modifier.fillMaxWidth().clip(shape).background(c.surface).border(1.dp, c.border, shape)
+            .tap(scale = 0.985f, onLongClick = { actions = true }) { nav.openChat(s.id) }.padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
         SessionActionsMenu(s, actions) { actions = false }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(52.dp).clip(Oc.round(16.dp)).background(c.surface), contentAlignment = Alignment.Center) {
-                if (status != null) Spinner(22.dp) else Ico(Ic.Code, tint = c.textDim, size = 24.dp)
-            }
-            Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
+                Txt(s.displayTitle, size = 16.sp, maxLines = 1)
+                Spacer(Modifier.height(3.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Txt(s.displayTitle, Modifier.weight(1f), size = 19.sp, maxLines = 1)
-                    Spacer(Modifier.width(8.dp))
-                    Txt(shortAgo(s.time.updated), size = 15.sp, color = c.textDim)
-                }
-                Spacer(Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (remote != null) {
-                        Ico(Ic.Laptop, tint = if (connected) c.ok else c.textDim, size = 20.dp); Spacer(Modifier.width(8.dp))
-                        Txt(if (connected) "Connected" else "Disconnected", size = 16.sp, color = if (connected) c.ok else c.textDim)
-                        Txt("  •  " + app.ocmobile.data.I18n.t("Remote control"), size = 16.sp, color = c.textDim, raw = true)
-                    } else {
-                        Ico(Ic.Folder, tint = c.textDim, size = 20.dp); Spacer(Modifier.width(8.dp))
-                        Txt(dir, size = 16.sp, color = c.textDim, maxLines = 1)
-                    }
+                    Ico(if (remote != null) Ic.Laptop else Ic.Folder, tint = c.textDim, size = 14.dp); Spacer(Modifier.width(6.dp))
+                    Txt(
+                        (if (remote != null) remote.name + (if (connected) "" else ", " + app.ocmobile.data.I18n.t("offline")) else dir) + ", " + shortAgo(s.time.updated),
+                        size = 13.sp, color = c.textDim, maxLines = 1, raw = true,
+                    )
                 }
             }
+            if (status != null) { Spacer(Modifier.width(10.dp)); Spinner(16.dp) }
         }
         if (s.id in needInput) {
-            Box(Modifier.padding(top = 14.dp).fillMaxWidth().clip(Oc.round(16.dp)).background(c.surface).padding(16.dp)) {
-                Txt(question ?: "Waiting for your permission", size = 16.sp, maxLines = 3, lineHeight = 22.sp)
+            Row(Modifier.padding(top = 12.dp).fillMaxWidth().clip(Oc.round(12.dp)).background(c.text.copy(alpha = 0.05f)).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
+                Box(Modifier.padding(top = 6.dp).size(6.dp).clip(CircleShape).background(c.text))
+                Spacer(Modifier.width(10.dp))
+                Txt(question ?: "Waiting for your permission", size = 14.sp, maxLines = 3, lineHeight = 20.sp)
             }
         }
     }
@@ -235,13 +239,14 @@ private fun SessionCard(s: Session, status: String?, needInput: Set<String>, que
 fun shortAgo(ms: Long): String {
     if (ms <= 0) return ""
     val d = (System.currentTimeMillis() - ms) / 1000
+    val lang = app.ocmobile.data.I18n.lang.let { if (it == "system") java.util.Locale.getDefault() else java.util.Locale(it) }
     return when {
         d < 60 -> "now"
         d < 3600 -> "${d / 60}m"
         d < 86400 -> "${d / 3600}h"
         d < 30 * 86400 -> "${d / 86400}d"
-        else -> java.text.SimpleDateFormat("d MMM", java.util.Locale.ENGLISH).format(java.util.Date(ms))
-    }
+        else -> return java.text.SimpleDateFormat("d MMM", lang).format(java.util.Date(ms))
+    }.let { app.ocmobile.data.I18n.t(it) }
 }
 
 @Composable

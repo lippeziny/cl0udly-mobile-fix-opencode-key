@@ -13,6 +13,7 @@ import app.ocmobile.api.obj
 import app.ocmobile.api.parsePermission
 import app.ocmobile.api.parseQuestion
 import app.ocmobile.api.str
+import app.ocmobile.runtime.Egress
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.drop
@@ -36,6 +37,7 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
     fun draft(id: String, text: String) { drafts[id] = text }
     val permissions = MutableStateFlow<List<PermissionReq>>(emptyList())
     val questions = MutableStateFlow<List<QuestionReq>>(emptyList())
+    private val QUESTION_WAIT = 10 * 60_000L
     val loaded = MutableStateFlow(false)
     /** Why sessions are retrying: free-tier limit, provider error and so on. */
     val retries = MutableStateFlow<Map<String, RetryInfo>>(emptyMap())
@@ -71,6 +73,76 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
         return true
     }
 
+    /**
+     * The provider refused the request itself: too big, or cut on the way so its JSON no longer parses (a task that
+     * looks at many pictures ends like that). OpenCode compacts by itself only when it knows the provider's words.
+     */
+    fun isTooBig(msg: String): Boolean {
+        val m = msg.lowercase()
+        if (m.contains("tool") || m.contains("function")) return false // i18n-ignore
+        return m.contains("некорректный json") || m.contains("invalid json") || m.contains("json parse") || m.contains("unexpected end of json") || // i18n-ignore
+            m.contains("too large") || m.contains("слишком больш") || m.contains("слишком длин") || m.contains("prompt is too long") || // i18n-ignore
+            (m.contains("context") || m.contains("контекст")) && (m.contains("length") || m.contains("too long") || m.contains("maximum") || m.contains("window") || m.contains("exceed") || m.contains("превыш")) // i18n-ignore
+    }
+
+    /** Chats the app is compacting right now: the errors of that step are handled here, not shown one by one. */
+    private val compacting = java.util.Collections.synchronizedSet(HashSet<String>())
+    private val shrunk = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    /**
+     * Compacts a chat and says honestly whether it worked. A summary of a chat that no longer fits fails the same way
+     * the chat did, so it is tried again (the server's plugin makes each next request smaller), and what a failed try
+     * left behind is removed: OpenCode took it for an unfinished job and answered the next message with a summary.
+     * [goOn]: then the task continues.
+     */
+    suspend fun compact(id: String, goOn: Boolean = false): Boolean {
+        if (!compacting.add(id)) return false
+        var done = false
+        try {
+            val dir = session(id)?.directory
+            var why: String? = null
+            for (attempt in 1..3) {
+                val r = runCatching { api.summarize(id, dir, prefs.providerId, prefs.modelId) }
+                if (r.isFailure) kotlinx.coroutines.withTimeoutOrNull(600_000) { delay(1500); statuses.first { it[id] == null } }
+                if (stoppedByHand(id)) { dropFailedSummary(id); return false }
+                val last = runCatching { api.messages(id, dir, 4) }.getOrNull()?.lastOrNull { !it.info.isUser }?.info
+                if (last?.isSummary == true && last.error == null) { done = true; break }
+                why = last?.errorMessage ?: r.exceptionOrNull()?.message
+                dropFailedSummary(id)
+                if (why == null || !isTooBig(why)) break
+            }
+            runCatching { chat(id).load() }
+            if (!done) toasts.tryEmit(why?.let(::readable) ?: "Couldn't compact the chat")
+        } finally { compacting.remove(id) }
+        if (done && goOn) runCatching { send(Graph.app, id, I18n.t("Continue from where you stopped."), emptyList(), internal = true) }
+            .onFailure { toasts.tryEmit(it.message ?: "Couldn't send again") }
+        return done
+    }
+
+    /** Removes a compaction that failed or was stopped (the request for it and its empty answer). */
+    private suspend fun dropFailedSummary(id: String) {
+        val dir = session(id)?.directory
+        val l = runCatching { api.messages(id, dir, 6) }.getOrNull() ?: return
+        val i = l.indexOfLast { !it.info.isUser }
+        if (i < 0 || !l[i].info.isSummary || l[i].info.error == null) return
+        runCatching { api.deleteMessage(id, dir, l[i].info.id) }
+        l.getOrNull(i - 1)?.takeIf { m -> m.info.isUser && m.parts.any { it.type == "compaction" } }?.let { runCatching { api.deleteMessage(id, dir, it.info.id) } }
+        runCatching { chat(id).load() }
+    }
+
+    /** The request got too big: compact the chat and go on, twice at most per message of yours. */
+    private fun shrinkAndGoOn(id: String): Boolean {
+        val n = shrunk[id] ?: 0
+        if (!prefs.autoContinue || n >= 2 || id in compacting) return false
+        shrunk[id] = n + 1
+        Graph.scope.launch {
+            kotlinx.coroutines.withTimeoutOrNull(15_000) { statuses.first { it[id] == null } }
+            delay(500)
+            compact(id, goOn = true)
+        }
+        return true
+    }
+
     private fun isInterrupt(msg: String) = msg.contains("interrupted", ignoreCase = true) || msg.contains("aborted", ignoreCase = true)
 
     /** A server error as one line a person can read: no stack trace, and the cut-off case in plain words. */
@@ -91,14 +163,15 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
         prefs.interruptedIds = interrupted.value.joinToString(",")
     }
 
+    private val resumed = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
     suspend fun resumeInterrupted(ctx: android.content.Context, id: String) {
         dismissInterrupted(id)
         send(ctx, id, I18n.t("The server was stopped in the middle of your last task. Check what is already done and continue from where you stopped."), emptyList())
     }
 
-    /** Was busy before the stop and is idle now: if the last reply is unfinished or cut off, it was interrupted. */
-    private suspend fun findInterrupted(nowBusy: Set<String>) {
-        val was = prefs.busyIds.split(',').filter { it.isNotBlank() }.toSet()
+    /** [was] busy before the stop and is idle now: if the last reply is unfinished or cut off, it was interrupted. */
+    private suspend fun findInterrupted(was: Set<String>, nowBusy: Set<String>) {
         val found = was.filter { it !in nowBusy && it in all.value && !isIncognito(it) }.filter { id ->
             val last = runCatching { api.messages(id, session(id)?.directory, 4) }.getOrNull()?.lastOrNull { !it.info.isUser }?.info
             last == null || last.time.completed == null || last.error != null
@@ -107,7 +180,11 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
             interrupted.update { it + found }
             prefs.interruptedIds = interrupted.value.joinToString(",")
             // long tasks (#19): picked up again by themselves when the server is back, if you allowed it
-            if (prefs.autoResume) found.forEach { id -> runCatching { resumeInterrupted(Graph.app, id) } }
+            // but not over and over: a task that brings the server down every time would never end
+            if (prefs.autoResume) found.forEach { id ->
+                val n = resumed[id] ?: 0
+                if (n < 2) { runCatching { resumeInterrupted(Graph.app, id) }; resumed[id] = n + 1 }
+            }
         }
     }
 
@@ -125,6 +202,11 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
                 chats.clear(); all.value = emptyMap(); sessions.value = emptyList(); statuses.value = emptyMap()
                 permissions.value = emptyList(); questions.value = emptyList(); retries.value = emptyMap(); loaded.value = false
             }
+        }
+        // the chats of the last time are there at once, before the server is up
+        Graph.scope.launch {
+            val l = StartCache.sessions() ?: return@launch
+            if (all.value.isEmpty() && !loaded.value && !Graph.devices.isRemote) { all.value = l.associateBy { it.id }; publish(); loaded.value = true }
         }
         Graph.scope.launch { events.events.collect(::handle) }
         Graph.scope.launch {
@@ -151,7 +233,29 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
 
     fun forget(id: String) { chats.remove(id) }
 
+    /**
+     * A regular chat's own folder, /root/chats/<id>: its uploads and the files the agent makes for it, so chats
+     * no longer share one uploads and one outbox folder (asked in issue #30). Null for code sessions, which work in
+     * their project, and for a remote computer, whose disk the phone can't arrange.
+     */
+    fun workspace(id: String): String? {
+        if (Graph.devices.isRemote) return null
+        val s = session(id) ?: return null
+        if (!isChat(s)) return null
+        return "$CHAT_DIR/$id".also { Graph.paths.host("$it/outbox").mkdirs() }
+    }
+
+    /** The chat's folder goes with the chat. */
+    private fun dropWorkspace(id: String, dir: String?) {
+        if (Graph.devices.isRemote || dir?.trimEnd('/') != CHAT_DIR || id.isBlank() || '/' in id) return
+        // without following links: an agent may have linked a project folder in there
+        runCatching { app.ocmobile.runtime.Storage.deleteTree(Graph.paths.host("$CHAT_DIR/$id")) }
+    }
+
     suspend fun refreshSessions() {
+        val device = Graph.devices.activeId.value
+        // read before anything is asked: a message sent while the list loads writes its own chat over this
+        val wasBusy = prefs.busyIds.split(',').filter { it.isNotBlank() }.toSet()
         try {
             // OpenCode answers per project: without a folder it leaves out the sessions of git repositories
             // (each repo is a project of its own), so every project is also asked by its folder
@@ -162,26 +266,35 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
             val list = (api.listSessions(limit = 500, roots = true) + api.listSessions(limit = 300) +
                 repos.flatMap { d -> runCatching { api.listSessions(directory = d, limit = 500, roots = true) + api.listSessions(directory = d, limit = 100) }.getOrDefault(emptyList()) })
                 .distinctBy { it.id }
+            // switched to another computer meanwhile: this is the old one's list
+            if (Graph.devices.activeId.value != device) return
             all.value = list.associateBy { it.id }
             publish()
             loaded.value = true
+            if (!Graph.devices.isRemote) StartCache.keep(list.filterNot { isIncognito(it.id) || it.id in leaving })
             // fetch what's waiting for an answer in every project that has sessions
             val dirs = list.map { it.directory }.distinct().take(12)
             val perms = ArrayList<PermissionReq>()
             val qs = ArrayList<QuestionReq>()
             val st = HashMap<String, String>()
+            val permsBefore = permissions.value.associateBy { it.id }; val qsBefore = questions.value.associateBy { it.id }; val stBefore = statuses.value
             for (d in dirs) {
-                runCatching { perms += api.permissions(d) }
-                runCatching { qs += api.questions(d) }
-                runCatching { api.statuses(d).forEach { (k, v) -> v.str("type")?.takeIf { it != "idle" }?.let { t -> st[k] = t } } }
+                // a folder that didn't answer keeps what was known about it: an agent waiting for an OK must not lose its card
+                fun mine(sid: String) = session(sid)?.directory == d
+                runCatching { api.permissions(d) }.onSuccess { perms += it }.onFailure { perms += permsBefore.values.filter { p -> mine(p.sessionID) } }
+                runCatching { api.questions(d) }.onSuccess { qs += it }.onFailure { qs += qsBefore.values.filter { q -> mine(q.sessionID) } }
+                runCatching { api.statuses(d) }.onSuccess { r -> r.forEach { (k, v) -> v.str("type")?.takeIf { it != "idle" }?.let { t -> st[k] = t } } }
+                    .onFailure { st += stBefore.filterKeys(::mine) }
             }
+            if (Graph.devices.activeId.value != device) return
             val (auto, manual) = perms.partition { autoAllows(it.permission) }
-            permissions.value = manual
+            permissions.value = settled(permsBefore, permissions.value.associateBy { it.id }, manual.associateBy { it.id }).values.toList()
             auto.forEach { r -> Graph.scope.launch { runCatching { api.replyPermission(r.id, session(r.sessionID)?.directory, "once") } } }
-            questions.value = qs
-            findInterrupted(st.keys)
-            statuses.value = st
+            questions.value = settled(qsBefore, questions.value.associateBy { it.id }, qs.associateBy { it.id }).values.toList()
+            // before the cut-off tasks go on: they become busy, and the list from before that would say they aren't
+            statuses.value = settled(stBefore, statuses.value, st)
             saveBusy()
+            findInterrupted(wasBusy, statuses.value.keys)
         } catch (_: Exception) { }
     }
 
@@ -191,6 +304,13 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
 
     /** How many chat screens show each session: a screen can be shown twice for a moment (a swipe back, a transition). */
     val viewers = HashMap<String, Int>()
+
+    /**
+     * The chat is on the screen now. Counted by its open screens, not by [viewing]: with two copies of a chat
+     * composed at once (the back gesture shows the screen underneath) one leaving cleared [viewing] while you
+     * still looked at it, and the reply then came with a banner and an unread dot.
+     */
+    fun onScreen(id: String) = foreground && ((viewers[id] ?: 0) > 0 || viewing == id)
 
     /** The last screen of an incognito chat closed: delete it, unless a screen shows it again by then. */
     fun leaveIncognito(id: String) {
@@ -204,6 +324,7 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
     suspend fun dropIncognito(id: String) {
         val dir = session(id)?.directory
         runCatching { api.deleteSession(id, dir) }
+        dropWorkspace(id, dir)
         prefs.incognitoIds = (incognitoSet() - id).joinToString(",")
         chats.remove(id)
         all.update { it - id }
@@ -230,7 +351,7 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
             delay(4200)
             if (undo.value === u) undo.value = null
             if (undone) return@launch
-            ids.forEach { id -> runCatching { api.deleteSession(id, dirs[id]) }; forget(id) }
+            ids.forEach { id -> runCatching { api.deleteSession(id, dirs[id]) }; dropWorkspace(id, dirs[id]); forget(id) }
             leaving -= ids.toSet()
             refreshSessions()
         }
@@ -262,6 +383,7 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
             "session.status" -> {
                 val id = p.str("sessionID") ?: return
                 val t = p.obj("status")?.str("type") ?: return
+                if (t != "idle" && stopping.containsKey(id)) return
                 val was = statuses.value[id]
                 statuses.update { if (t == "idle") it - id else it + (id to t) }
                 saveBusy()
@@ -271,7 +393,9 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
                 if (t == "retry" && st != null) {
                     val a = st.obj("action")
                     retries.update { it + (id to RetryInfo(st.str("message") ?: "Retrying…", a?.str("label"), a?.str("link"), a?.str("title"), st.str("next")?.toLongOrNull())) }
-                    if (st.str("message")?.contains("Free usage", ignoreCase = true) == true) fallToFree(id, prefs.providerId, "Zen") // i18n-ignore
+                    if (Limits.leave(st.str("message").orEmpty(), st.str("attempt")?.toIntOrNull() ?: 1)) {
+                        if (!rotateAndRetry(id)) hop(id)
+                    }
                     // a 429 from Copilot is retried by OpenCode rather than failed
                     if (st.str("message")?.contains(ToolCallFix.COPILOT_CAPPED) == true && prefs.providerId == FreeModels.COPILOT_ID)
                         fallToFree(id, FreeModels.COPILOT_ID, "Copilot") // i18n-ignore
@@ -290,6 +414,7 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
             "question.asked" -> {
                 val q = parseQuestion(p)
                 questions.update { l -> l.filterNot { it.id == q.id } + q }
+                autoAnswer(q, e.directory)
             }
             "question.replied", "question.rejected" -> p.str("requestID")?.let { rid -> questions.update { l -> l.filterNot { it.id == rid } } }
             "session.error" -> {
@@ -301,10 +426,14 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
                 if (p.str("sessionID")?.let { cutForSend[it]?.let { t -> System.currentTimeMillis() - t < 10_000 } } == true && msg?.let(::isInterrupt) != false) return
                 val cut = p.str("sessionID")
                 if (cut != null && msg != null && isCutOff(msg) && autoContinue(cut)) { toasts.tryEmit(I18n.t("The provider cut the reply off, continuing")); return }
-                if (msg != null) toasts.tryEmit(readable(msg))
+                if (cut != null && cut in compacting) return
+                if (cut != null && msg != null && all.value[cut]?.parentID.isNullOrBlank() && isTooBig(msg) && shrinkAndGoOn(cut)) { toasts.tryEmit(I18n.t("The request got too big. Shortening the chat and going on")); return }
                 // Copilot's month is used up: carry on with the model that needs no account
                 val sid = p.str("sessionID")
-                if (sid != null && msg?.contains(ToolCallFix.COPILOT_CAPPED) == true && prefs.providerId == FreeModels.COPILOT_ID)
+                // a free model's limit: with egress rotation on, the message goes again over a new exit IP
+                val rotated = if (sid != null && msg != null && Limits.isLimit(p.obj("error")?.str("name"), msg)) rotateAndRetry(sid) else false
+                if (msg != null && !rotated) toasts.tryEmit(readable(msg))
+                if (!rotated && sid != null && msg?.contains(ToolCallFix.COPILOT_CAPPED) == true && prefs.providerId == FreeModels.COPILOT_ID)
                     fallToFree(sid, FreeModels.COPILOT_ID, "Copilot")
                 if (foreground) {
                     // a double knock for a failed reply, unlike the single tick of a finished one
@@ -314,7 +443,7 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
             }
             else -> {
                 val sid = p.str("sessionID") ?: p.obj("info")?.str("sessionID") ?: p.obj("part")?.str("sessionID")
-                if (sid != null) chats[sid]?.onEvent(e.type, p)
+                if (sid != null && !(e.type.startsWith("message.part") && stopping.containsKey(sid))) chats[sid]?.onEvent(e.type, p)
             }
         }
     }
@@ -324,9 +453,9 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
     /** What the current mode allows without asking. */
     fun autoAllows(permission: String, mode: String = prefs.permissionMode) = when (mode) {
         "auto" -> true
-        "edits" -> permission in setOf("edit", "write", "patch", "multiedit", "read", "list", "glob", "grep", "todowrite", "todoread")
+        "edits" -> permission in setOf("edit", "write", "patch", "multiedit", "read", "list", "glob", "grep", "todowrite", "todoread") || permission in APP_TOOLS
         // the plan over the input changes nothing on the phone: never worth a question
-        else -> permission == "todowrite" || permission == "todoread"
+        else -> permission == "todowrite" || permission == "todoread" || permission in APP_TOOLS
     }
 
     /** Permission rules for a session by the selected mode. "Auto" is an explicit "allow all": without it OpenCode asks about bash. */
@@ -347,21 +476,25 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
             Team.helperFor(ref)?.let { rule("task", "allow", it) }
         } else emptyList()
         // the agent's plan (the Progress card) and its questions are never asked about, whatever the mode
-        val plan = listOf(rule("todowrite", "allow"), rule("todoread", "allow"), rule("question", "allow"))
+        val plan = listOf(rule("todowrite", "allow"), rule("todoread", "allow"), rule("question", "allow")) +
+            // the app's own settings: seen in the chat with their switch, and the ones that matter ask by themselves
+            APP_TOOLS.map { rule(it, "allow") }
         val all = base + plan + mem + team
         return if (all.isEmpty()) null else buildJsonArray { all.forEach { add(it) } }
     }
 
     fun isChat(s: Session) = s.directory.trimEnd('/') == CHAT_DIR
     /** Regular chats go to the menu and "Recents"; project ones to the Code tab. A remote device has no such split. */
-    fun chatsOnly(l: List<Session>) = if (Graph.devices.isRemote) l else l.filter { isChat(it) }
+    fun chatsOnly(l: List<Session>) = if (Graph.devices.isRemote) l else l.filter { isChat(it) || isService(it) }
+    /** "Report a bug" and "make your language" work in folders of their own, but to people they are ordinary chats. */
+    private fun isService(s: Session) = s.directory.trimEnd('/').let { it == BugReport.CHAT_DIR || it == LangMaker.DIR }
     /**
      * Sessions for "Remote devices": on a computer, all of them; on this phone, projects and the chats
      * that are really about code (the same <> icon in the drawer, see ChatKind). Team helpers
      * and anonymous chats are left out.
      */
     fun codeOnly(l: List<Session>) = if (Graph.devices.isRemote) l
-        else l.filter { s -> s.parentID.isNullOrBlank() && !isIncognito(s.id) && (!isChat(s) || ChatKind.of(s) == ChatKind.Code) }
+        else l.filter { s -> s.parentID.isNullOrBlank() && !isIncognito(s.id) && !isService(s) && (!isChat(s) || ChatKind.of(s) == ChatKind.Code) }
 
     private fun rule(permission: String, action: String, pattern: String = "*") = buildJsonObject {
         put("permission", permission); put("pattern", pattern); put("action", action)
@@ -380,7 +513,7 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
     suspend fun send(ctx: Context, sessionId: String, text: String, atts: List<Attachment>, keepParts: List<JsonObject> = emptyList(), internal: Boolean = false) {
         // a new message makes an undo final (OpenCode drops the reverted messages then)
         Rewind.undone.remove(sessionId)
-        if (!internal) { ChatModels.sent(sessionId); continued.remove(sessionId) }
+        if (!internal) { resent.remove(sessionId); ChatModels.sent(sessionId); continued.remove(sessionId); shrunk.remove(sessionId); resumed.remove(sessionId); hopped.remove(sessionId); rotateTried.remove(sessionId) }
         val typed = text
         stalled.update { it - sessionId }
         lastError.remove(sessionId)
@@ -398,6 +531,10 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
             // the new message must not go in before the old turn is really gone, or the abort takes it too
             kotlinx.coroutines.withTimeoutOrNull(8000) { statuses.first { it[sessionId] == null } }
         }
+        // stopped a moment ago: the old turn must be gone on the server first, or the stop takes this message too
+        if (sessionId in stopping.keys) kotlinx.coroutines.withTimeoutOrNull(10_000) { while (sessionId in stopping.keys) delay(100) }
+        stopping.remove(sessionId)
+        if (chat(sessionId).messages.lastOrNull { !it.info.isUser }?.info?.let { it.isSummary && it.error != null } == true) dropFailedSummary(sessionId)
         val ruleKey = prefs.permissionMode + "/" + prefs.memoryOn(sessionId) + "/" + prefs.memoryEnabled + "/" + Team.mode + Team.always.sorted() + Team.pool + prefs.teamMembers.hashCode() +
             (if (mega != null) "/mega/" + MegaSearch.ruleKey(sessionId) else "")
         if (ruled[sessionId] != ruleKey) runCatching {
@@ -409,7 +546,9 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
         // fresh memory goes into the instructions before the request (the agent may have changed it in the last reply)
         if (prefs.memoryEnabled && !Graph.devices.isRemote) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Memory.sync() }
         try {
-            val attParts = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { atts.map { Attachments.toPart(ctx, it) } }
+            // a regular chat keeps its files in a folder of its own: what was sent in, what the agent made
+            val space = workspace(sessionId)
+            val attParts = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { atts.map { Attachments.toPart(ctx, it, space?.let { "$it/uploads" } ?: Attachments.UPLOADS) } }
             val parts = buildJsonArray {
                 if (text.isNotBlank() || (keepParts.isEmpty() && attParts.isEmpty())) add(buildJsonObject { put("type", "text"); put("text", text) })
                 keepParts.forEach { add(it) }
@@ -430,21 +569,17 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
             val memory = if (prefs.memoryOn(sessionId) && !Graph.devices.isRemote) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { Memory.systemBlock() } else null
             api.promptAsync(
                 sessionId, dir, parts, mega?.provider ?: prefs.providerId, mega?.model ?: prefs.modelId, prefs.agent, if (mega?.model != null) "" else prefs.variant,
-                listOfNotNull(Persona.instruction(), customInstructions(), team, anon, memory, mega?.system, PLAN_INSTRUCTION, ASK_INSTRUCTION, Plot.INSTRUCTION, app.ocmobile.ui.components.Charts.INSTRUCTION).joinToString("\n\n").ifBlank { null },
+                listOfNotNull(Persona.instruction().takeUnless { Instructions.replacesPersona() }, Instructions.block(), app.ocmobile.runtime.Toolbox.instruction(), AppControl.INSTRUCTION.takeIf { PhoneBridge.appTools() }, team, anon, memory, mega?.system, space?.let(::workspaceInstruction), PLAN_INSTRUCTION, NARRATE_INSTRUCTION, SECTIONS_INSTRUCTION.takeIf { prefs.replyCards }, app.ocmobile.ui.components.NextSteps.INSTRUCTION.takeIf { prefs.nextSteps && !internal }, ASK_INSTRUCTION, Plot.INSTRUCTION, app.ocmobile.ui.components.Charts.INSTRUCTION).joinToString("\n\n").ifBlank { null },
             )
-            if (!internal) {
+            if (!internal || sessionId in resent || hopped.containsKey(sessionId)) {
                 val replies = chat(sessionId).messages.count { !it.info.isUser }
                 Graph.scope.launch { watchStart(sessionId, dir, replies, typed, atts) }
+                Graph.scope.launch { watchSilence(sessionId, replies) }
             }
         } catch (e: Exception) {
             localId?.let { chat(sessionId).dropLocal(it) }
             throw e
         }
-    }
-
-    /** What the user wrote in Settings → Capabilities → Custom instructions, as it is. */
-    private fun customInstructions(): String? = prefs.customInstructions.trim().takeIf { it.isNotEmpty() }?.let {
-        "The user's own instructions for every reply (from their settings):\n$it" // i18n-ignore
     }
 
     /**
@@ -464,7 +599,26 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
             runCatching { chat(id).load() }
             if (started()) return
         }
+        if (resend(id, dir, typed, atts)) return
         stalled.update { it + (id to Stall(typed, atts, lastError[id])) }
+    }
+
+    /** Chats whose last message was already sent a second time by the app. */
+    private val resent = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /**
+     * The server was reloading or its first load was cut off, and the message died in it: that is nobody's fault but
+     * ours, so it is loaded again and the message goes out once more by itself. Only a second failure is shown.
+     */
+    private suspend fun resend(id: String, dir: String?, typed: String, atts: List<Attachment>): Boolean {
+        if (lastError[id]?.contains("fibers interrupted", ignoreCase = true) != true || Graph.devices.isRemote || !resent.add(id)) return false // i18n-ignore
+        return runCatching {
+            // a reload ends the replies of the other chats in this folder: with one running, only ask again
+            if (statuses.value.keys.none { it != id && session(it)?.directory == dir }) api.disposeInstance(dir)
+            api.messages(id, dir, 2).lastOrNull()?.takeIf { it.info.isUser }?.let { api.deleteMessage(id, dir, it.info.id) }
+            chat(id).load()
+            send(Graph.app, id, typed, atts, internal = true)
+        }.isSuccess
     }
 
     /**
@@ -493,10 +647,21 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
     /** Undoes the agent's work from [m] on: those messages go and the files it changed come back as they were. */
     suspend fun undoFrom(sessionId: String, m: ChatMessage) {
         val dir = session(sessionId)?.directory
-        runCatching { api.abort(sessionId, dir) }
+        abortAndWait(sessionId, dir)
         api.revert(sessionId, dir, m.id)
         chats[sessionId]?.truncateFrom(m.id)
         Rewind.undone[sessionId] = true
+    }
+
+    /** The server refuses to go back while the turn still runs, and it ends a moment after the stop. */
+    private suspend fun abortAndWait(id: String, dir: String?) {
+        if (statuses.value[id] == null) { runCatching { api.abort(id, dir) }; return }
+        // our own stop: neither a failure nor a finished task
+        val now = System.currentTimeMillis()
+        cutForSend[id] = now; stoppedAt[id] = now
+        runCatching { api.abort(id, dir) }
+        kotlinx.coroutines.withTimeoutOrNull(8_000) { statuses.first { it[id] == null } }
+        stoppedAt.remove(id, now)
     }
 
     /** Brings back what undoFrom took away; possible until the next message is sent. */
@@ -506,22 +671,42 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
         chats[sessionId]?.load()
     }
 
-    suspend fun edit(ctx: Context, sessionId: String, m: ChatMessage, text: String, atts: List<Attachment>) {
+    /** [drop]: ids of the message's files the user took off while editing; the rest go with the new text. */
+    suspend fun edit(ctx: Context, sessionId: String, m: ChatMessage, text: String, atts: List<Attachment>, drop: Set<String> = emptySet(), internal: Boolean = false) {
         val dir = session(sessionId)?.directory
-        runCatching { api.abort(sessionId, dir) }
+        abortAndWait(sessionId, dir)
         api.revert(sessionId, dir, m.id)
         chats[sessionId]?.truncateFrom(m.id)
-        val keep = m.parts.filter { it.type == "file" }.map { p ->
+        // only files the server has: a draft's stand-in points at content:// on the phone, which the server refuses
+        val keep = m.parts.filter { it.type == "file" && it.id !in drop && it.raw.str("url")?.let { u -> u.startsWith("data:") || u.startsWith("http") } == true }.map { p ->
             buildJsonObject {
                 put("type", "file")
                 p.raw.str("mime")?.let { put("mime", it) }
                 p.raw.str("filename")?.let { put("filename", it) }
                 p.raw.str("url")?.let { put("url", it) }
             }
-        } + m.parts.filter { it.type == "text" && Attachments.parseAttached(it.text) != null }.map { p ->
+        } + m.parts.filter { it.type == "text" && it.id !in drop && Attachments.parseAttached(it.text) != null }.map { p ->
             buildJsonObject { put("type", "text"); put("text", p.text); put("synthetic", true) }
         }
-        send(ctx, sessionId, text, atts, keep)
+        send(ctx, sessionId, text, atts, keep, internal)
+    }
+
+    /**
+     * A question left unanswered for [QUESTION_WAIT] (you walked away): the agent is told to pick what it thinks
+     * best and go on, so a long task doesn't stand still all night. Off in Settings → Permissions.
+     */
+    private fun autoAnswer(q: app.ocmobile.api.QuestionReq, dir: String?) {
+        if (!Graph.prefs.questionAuto) return
+        Graph.scope.launch {
+            kotlinx.coroutines.delay(QUESTION_WAIT)
+            if (questions.value.none { it.id == q.id } || !Graph.prefs.questionAuto) return@launch
+            val answers = q.questions.map { item ->
+                if (item.custom) listOf("No answer from me for 10 minutes. Pick the option you think is best and carry on.") // i18n-ignore
+                else listOfNotNull(item.options.firstOrNull()?.label)
+            }
+            runCatching { api.replyQuestion(q.id, dir ?: session(q.sessionID)?.directory, answers) }
+                .onSuccess { questions.update { l -> l.filterNot { it.id == q.id } } }
+        }
     }
 
     /** A chat finished while the app was open on another screen: Root shows a banner for it. */
@@ -545,25 +730,50 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
 
     /** The stop button: quietly, with no error sound, no double knock, no sad or happy cloud. */
     suspend fun stop(id: String) {
-        stoppedAt[id] = System.currentTimeMillis()
-        api.abort(id, session(id)?.directory)
+        val now = System.currentTimeMillis()
+        stoppedAt[id] = now
+        stopping[id] = now
+        try { stopOnServer(id, now) } finally { stopping.remove(id, now) }
     }
 
+    private suspend fun stopOnServer(id: String, now: Long) {
+        // the chat stops on the screen at once; a busy server on a slow phone can take seconds to get to it
+        statuses.update { it - id }
+        retries.update { it - id }
+        saveBusy()
+        val dir = session(id)?.directory
+        var ok = false
+        for (attempt in 1..3) { if (runCatching { api.abort(id, dir) }.isSuccess) { ok = true; break }; delay(700) }
+        if (stopping[id] != now) return // a new message is on its way
+        stopping.remove(id)
+        if (!ok) toasts.tryEmit("The server didn't answer, the reply may still be running")
+        // what was held back meanwhile, as the server has it
+        runCatching { api.statuses(dir)[id]?.str("type")?.takeIf { it != "idle" }?.let { t -> statuses.update { it + (id to t) } } }
+        runCatching { chats[id]?.load() }
+    }
+
+    /** Chats whose stop is on its way to the server: what still arrives for them is not shown. */
+    private val stopping = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     private fun finished(id: String) {
+        if (!Graph.devices.isRemote) Graph.scope.launch { Widgets.catchUp() }
         if (stoppedByHand(id)) { stoppedAt.remove(id); return }
         // a failed reply also ends with "idle": don't let it turn the sad reaction into a happy one
         val was = app.ocmobile.ui.components.MascotSignals.outcome
         if (!(was != null && !was.ok && was.sessionId == id && System.currentTimeMillis() - was.at < 3000))
             app.ocmobile.ui.components.MascotSignals.outcome = app.ocmobile.ui.components.Outcome(ok = true, sessionId = id)
         if (isIncognito(id)) return
-        if (!(foreground && viewing == id)) doneUnseen.update { it + id }
+        // a helper of the open chat counts as the open chat; its own end is never worth a dot or a banner
+        if (all.value[id]?.parentID?.isNotBlank() == true) return
+        val looking = onScreen(id)
+        if (!looking) doneUnseen.update { it + id }
         // a Mega search pauses between steps (a hint, the report): only its end is worth a notification
         if (MegaSearch.isMega(id) && (MegaSearch.quiet(id) || !prefs.megaNotify)) return
         Limits.checkSpending()
         val ctx = Graph.app
         if (foreground) {
             // on another screen of the app: a banner from the top, a tap opens the chat
-            if (viewing != id) replied.tryEmit(id)
+            if (!looking) replied.tryEmit(id)
             Haptics.done()
             return
         }
@@ -591,9 +801,127 @@ class ChatHub(private val api: OpenCodeApi, private val events: EventHub, privat
     }
 
     private var switching = false
+    /** Free models already tried for the last message of a chat ("provider/model"). */
+    private val hopped = java.util.concurrent.ConcurrentHashMap<String, Set<String>>()
 
     /**
-     * Zen or Copilot answered with a limit: go on with a free model of another provider (Copilot when signed in)
+     * The model took the message and says nothing at all: no error, no retry, only the dots. A minute and a half
+     * without a single word, thought or step from a free one, and the next gets its turn.
+     */
+    private suspend fun watchSilence(id: String, repliesBefore: Int) {
+        val sent = chat(id).messages.lastOrNull { it.info.isUser }?.info?.time?.created
+        delay(SILENCE)
+        val c = chats[id] ?: return
+        if (statuses.value[id] != "busy" || stoppedByHand(id) || permissions.value.any { it.sessionID == id } || questions.value.any { it.sessionID == id }) return
+        // another message went out since: that one has a watch of its own
+        if (sent != null && (c.messages.lastOrNull { it.info.isUser }?.info?.time?.created ?: 0) > sent + 5_000) return
+        val said = c.messages.filter { !it.info.isUser }.drop(repliesBefore).any { m -> m.parts.any { it.type == "tool" || it.text.isNotBlank() } }
+        if (!said) hop(id)
+    }
+
+    /** Exit-IP rotation from opencode-infinite: one rotation at a time, three per chat message, a burst cap. */
+    private val rotating = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val rotateTried = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val rotateTimes = java.util.concurrent.ConcurrentLinkedDeque<Long>()
+
+    /**
+     * A free model hit its limit: when the exit route is on (Settings → New IP) the route is swapped for a fresh
+     * exit IP and the message is sent again on the same model, so a used-up daily allowance does not end the work.
+     * False when rotation is off, spent for this message, or the model choice is not a free OpenCode one: the
+     * caller then hops to another free model as before.
+     */
+    private fun rotateAndRetry(id: String): Boolean {
+        if (prefs.egressPreset == "off" || !prefs.egressAuto) return false
+        val cur = prefs.providerId + "/" + prefs.modelId
+        if (prefs.providerId != "opencode" || Team.cost(cur) != "free") return false
+        if (all.value[id]?.parentID?.isNotBlank() == true || MegaSearch.isMega(id)) return false
+        if (!rotating.compareAndSet(false, true)) return true
+        val n = rotateTried[id] ?: 0
+        if (n >= 3) { rotating.set(false); return false }
+        val now = System.currentTimeMillis()
+        while (true) {
+            val t = rotateTimes.peekFirst() ?: break
+            if (now - t > 10 * 60_000L) rotateTimes.pollFirst() else break
+        }
+        if (rotateTimes.size >= 12) { rotating.set(false); return false }
+        rotateTried[id] = n + 1
+        switching = true
+        Graph.scope.launch {
+            var fellBack = false
+            try {
+                val ok = Egress.rotate()
+                if (!ok) {
+                    toasts.tryEmit("Could not get a new IP, trying another model")
+                    fellBack = true
+                    return@launch
+                }
+                rotateTimes.addLast(System.currentTimeMillis())
+                val ip = Egress.state.value.ip
+                toasts.tryEmit(if (ip.isNotBlank()) "New IP $ip — trying again" else "New IP — trying again")
+                val list = chats[id]?.messages ?: return@launch
+                val at = list.indexOfLast { it.info.isUser }
+                val last = list.getOrNull(at) ?: return@launch
+                // the chat still runs on a model you have already switched away from: your choice wins
+                last.info.modelName?.let { if (it != prefs.modelId) return@launch }
+                val text = last.parts.filter { it.type == "text" && it.raw.str("synthetic") != "true" }.joinToString("\n") { it.text }
+                val worked = list.drop(at + 1).any { m -> m.parts.any { it.type == "tool" || it.type == "text" && it.text.isNotBlank() } }
+                if (worked || text.isBlank()) {
+                    abortAndWait(id, session(id)?.directory)
+                    send(Graph.app, id, I18n.t("Continue from where you stopped."), emptyList(), internal = true)
+                } else edit(Graph.app, id, last, text, emptyList(), internal = true)
+            } catch (e: Exception) {
+                toasts.tryEmit(e.message ?: "Could not rotate the IP")
+            } finally {
+                switching = false
+                rotating.set(false)
+                if (fellBack) hop(id)
+            }
+        }
+        return true
+    }
+
+    /**
+     * A free OpenCode model hit its limit or doesn't answer: the task goes on with another free one, four at most
+     * per message of yours. What the agent has already done stays: then it is told to continue, and only a message
+     * nothing was done for is sent again. A model you pay for is never swapped, that is your choice to make.
+     */
+    private fun hop(id: String) {
+        val cur = prefs.providerId + "/" + prefs.modelId
+        if (switching || prefs.providerId != "opencode" || Team.cost(cur) != "free") return
+        if (all.value[id]?.parentID?.isNotBlank() == true || MegaSearch.isMega(id)) return
+        val tried = hopped[id].orEmpty() + cur
+        if (tried.size > 4) return
+        switching = true
+        Graph.scope.launch {
+            try {
+                val list = chats[id]?.messages ?: return@launch
+                val at = list.indexOfLast { it.info.isUser }
+                val last = list.getOrNull(at) ?: return@launch
+                // the chat still runs on a model you have already switched away from: your choice wins
+                last.info.modelName?.let { if (it != prefs.modelId) return@launch }
+                val text = last.parts.filter { it.type == "text" && it.raw.str("synthetic") != "true" }.joinToString("\n") { it.text }
+                val worked = list.drop(at + 1).any { m -> m.parts.any { it.type == "tool" || it.type == "text" && it.text.isNotBlank() } }
+                val next = Limits.nextFree(tried = tried)
+                if (next == null) {
+                    if (!(FreeModels.copilotAvailable() && FreeModels.enableCopilot())) return@launch
+                    toasts.tryEmit("The model isn't answering, switched to GitHub Copilot")
+                } else {
+                    prefs.providerId = next.first; prefs.modelId = next.second; prefs.variant = ""
+                    toasts.tryEmit("The model isn't answering, switched to ${next.third}")
+                }
+                hopped[id] = tried
+                if (worked || text.isBlank()) {
+                    abortAndWait(id, session(id)?.directory)
+                    send(Graph.app, id, I18n.t("Continue from where you stopped."), emptyList(), internal = true)
+                } else edit(Graph.app, id, last, text, emptyList(), internal = true)
+            } catch (e: Exception) {
+                toasts.tryEmit(e.message ?: "Could not switch the model")
+            } finally { switching = false }
+        }
+    }
+
+    /**
+     * Copilot answered with a limit: go on with a free model of another provider (Copilot when signed in)
      * and resend the last message. With none, the retry card stays and offers the free options.
      */
     private fun fallToFree(id: String, capped: String, name: String) {
@@ -637,6 +965,22 @@ internal const val ASK_INSTRUCTION = "When the request leaves a real choice open
     "their own answer. Ask everything you need in one go, then carry on. Don't ask about what you can find out yourself, " + // i18n-ignore
     "about small details, or for permission to continue." // i18n-ignore
 
+/** How long a free model may stay silent before the next one is asked. */
+private const val SILENCE = 90_000L
+
+private val APP_TOOLS = AppControl.TOOLS.map { "${PhoneBridge.NAME}_$it" }
+
+private fun workspaceInstruction(dir: String) = "This chat has its own folder, $dir: files the user sent are in $dir/uploads. " + // i18n-ignore
+    "Work there (cd $dir first) and save files you make for the user in $dir/outbox, then put their absolute paths in your reply. " + // i18n-ignore
+    "Don't use the shared /root/outbox for this chat." // i18n-ignore
+
+// the tool steps stay folded until the user opens them, so the agent says in a line what it is about to do,
+// the way Claude Code and Codex narrate their work, and the chat reads as a story instead of a closed box
+private const val NARRATE_INSTRUCTION = "Before each group of tool calls, write one short sentence in the user's language saying what you are about to do and why, for example \"Let me check how the tests run.\" or \"The error comes from the parser, fixing it now.\" Keep it to one line and don't repeat it after the tools." // i18n-ignore
+
+// "Replies with sections" on: the app frames each part that starts with a heading as a card of its own, so
+// the agent has to write those headings; without them the reply stayed one plain block (reported in the chat)
+private const val SECTIONS_INSTRUCTION = "Replies are shown with sections: every part that starts with a Markdown heading (## Heading) becomes its own card. When a reply has more than one part (steps, options, a summary and details), start each part with a short ## heading in the user's language. A short answer of a few sentences needs no heading." // i18n-ignore
 /** The user sees the todo list as a "Progress" card over their input, so the agent keeps one for real work. */
 internal const val PLAN_INSTRUCTION = "For a task with three or more steps, keep a plan with the todowrite tool: write the steps " + // i18n-ignore
     "(short, in the user's language), then start on the first one right away in the same reply and work through all of them " + // i18n-ignore
@@ -650,3 +994,9 @@ internal fun nowLine(): String {
     return "Now: " + z.format(java.time.format.DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy, HH:mm", java.util.Locale.ENGLISH)) + " (" + z.zone.id + ")" // i18n-ignore
 }
 
+/**
+ * The server's list, asked for a while ago, together with what the events changed since: what came or went after
+ * [before] was taken wins over [server], which may not know of it yet.
+ */
+internal fun <V> settled(before: Map<String, V>, now: Map<String, V>, server: Map<String, V>): Map<String, V> =
+    server.filterKeys { it in now || it !in before } + now.filter { (k, v) -> before[k] != v }

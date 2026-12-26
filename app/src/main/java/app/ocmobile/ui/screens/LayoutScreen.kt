@@ -79,7 +79,9 @@ fun LayoutScreen(nav: Nav) {
             }
             Label("Replies and search")
             SettingsGroup {
+                SettingsRow("Suggest what to do next", subtitle = "In the input, when a piece of work is done", icon = Ic.Sparkle, trailing = { OcSwitch(prefs.nextSteps) { prefs.nextSteps = it } })
                 SettingsRow("Changed files under a reply", subtitle = "A Files button that lists and opens them", icon = Ic.File, trailing = { OcSwitch(prefs.replyFiles) { prefs.replyFiles = it } })
+                SettingsRow("Reply speed", subtitle = "Tokens a second and time to the first token, with the model's average above the input", icon = Ic.Clock, trailing = { OcSwitch(prefs.speedShow) { prefs.speedShow = it } })
                 SettingsRow("Search finds projects", icon = Ic.Folder, trailing = { OcSwitch(prefs.searchProjects) { prefs.searchProjects = it } })
             }
             Label("Code")

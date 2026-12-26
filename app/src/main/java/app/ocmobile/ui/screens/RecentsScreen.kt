@@ -182,7 +182,7 @@ fun RecentsScreen(nav: Nav, onMenu: () -> Unit) {
                         Spacer(Modifier.width(16.dp))
                         Column(Modifier.weight(1f)) {
                             androidx.compose.material3.Text(marked(s.displayTitle, words, c.accent), color = c.text, fontSize = 19.sp, maxLines = 1, fontFamily = Oc.body)
-                            Txt(ago(s.time.updated) + " · " + s.directory.substringAfterLast('/').ifBlank { "/" }, size = 15.sp, color = c.textDim, maxLines = 1)
+                            Txt(ago(s.time.updated) + ", " + s.directory.substringAfterLast('/').ifBlank { "/" }, size = 15.sp, color = c.textDim, maxLines = 1)
                         }
                         if (s.id in needInput || s.id in unseen) Box(Modifier.size(10.dp).clip(CircleShape).background(if (s.id in needInput) c.link else c.text))
                     }
@@ -204,7 +204,7 @@ fun RecentsScreen(nav: Nav, onMenu: () -> Unit) {
                         Column(Modifier.fillMaxWidth().tap(scale = 1f) { app.ocmobile.data.Search.jump = h.sessionId to h.messageId; nav.openChat(h.sessionId) }.padding(horizontal = 20.dp, vertical = 11.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 androidx.compose.material3.Text(marked(h.title.ifBlank { app.ocmobile.data.I18n.t("Untitled") }, words, c.accent), Modifier.weight(1f, fill = false), color = c.textDim, fontSize = 14.sp, maxLines = 1, fontFamily = Oc.body)
-                                Txt(" · " + ago(h.time) + if (h.more > 0) " · " + app.ocmobile.data.I18n.t("%d more").replace("%d", h.more.toString()) else "", size = 14.sp, color = c.textDim, maxLines = 1)
+                                Txt(", " + ago(h.time) + if (h.more > 0) ", " + app.ocmobile.data.I18n.t("%d more").replace("%d", h.more.toString()) else "", size = 14.sp, color = c.textDim, maxLines = 1)
                             }
                             Spacer(Modifier.padding(top = 2.dp))
                             androidx.compose.material3.Text(marked((if (h.user) app.ocmobile.data.I18n.t("You") + ": " else "") + h.snippet, words, c.accent), color = c.text, fontSize = 16.sp, maxLines = 3, lineHeight = 22.sp, fontFamily = Oc.body)

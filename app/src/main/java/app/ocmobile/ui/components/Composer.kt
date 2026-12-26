@@ -42,7 +42,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -71,14 +80,18 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import app.ocmobile.Graph
 import app.ocmobile.data.Attachment
 import app.ocmobile.data.Attachments
+import app.ocmobile.ui.EnterKeyMode
 import app.ocmobile.ui.Nav
 import app.ocmobile.ui.Route
+import app.ocmobile.ui.enterKeyModeFromPref
+import app.ocmobile.ui.enterShouldSend
 import app.ocmobile.ui.theme.Ic
 import app.ocmobile.ui.theme.Oc
 import coil3.compose.AsyncImage
@@ -118,6 +131,19 @@ class ComposerState {
     var showModel by mutableStateOf(false)
     val canSend get() = text.isNotBlank() || attachments.isNotEmpty()
     fun clear() { text = ""; attachments.clear() }
+
+    /** Its draft on the disk, for an input that isn't a chat's; null keeps none. */
+    internal var draftKey: String? = null
+    private var restored = false
+    fun restore() { if (!restored) { restored = true; draftKey?.let { if (text.isEmpty()) text = Graph.prefs.draft(it) } } }
+    fun leave() { showPlus = false; showAdd = false; showModel = false; keep() }
+    fun keep() { draftKey?.let { Graph.prefs.setDraft(it, text) } }
+}
+
+/** The home screen's two inputs, for a chat and for a code task. */
+object HomeInput {
+    val chat = ComposerState().apply { draftKey = "home" }
+    val code = ComposerState().apply { draftKey = "home-code" }
 }
 
 @Composable
@@ -138,6 +164,9 @@ fun ComposerHost(
     onVoice: (() -> Unit)? = null,
     /** Over the chat, which shows a little through it. */
     floating: Boolean = false,
+    /** What the cloud on the input offers to send next, dim in the empty field; a tap on the cloud shows the next one. */
+    suggestions: List<String> = emptyList(),
+    onSuggest: (String) -> Unit = {},
 ) {
     val ctx = LocalContext.current
     val c = Oc.c
@@ -149,7 +178,8 @@ fun ComposerHost(
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
         uris.forEach { state.attachments.add(Attachments.describe(ctx, it)) }
     }
-    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+    // GET_CONTENT, not OPEN_DOCUMENT: the system picker then also lists file managers and archivers (ZArchiver, MT Manager)
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         uris.forEach { u ->
             runCatching { ctx.contentResolver.takePersistableUriPermission(u, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             state.attachments.add(Attachments.describe(ctx, u))
@@ -227,8 +257,54 @@ fun ComposerHost(
     val morph = androidx.compose.animation.core.animateFloatAsState(if (open) 1f else 0f, tween(MORPH_MS, delayMillis = if (open && !longDraft) MORPH_DELAY else 0, easing = MORPH_EASE), label = "inputMorph")
     val cloudShape = remember { MorphRound { 31f - 7f * morph.value } }
 
+    // Enter sends on a physical keyboard by default (Settings → Enter key). Enter never stops a running task.
+    val enterMode = enterKeyModeFromPref(prefs.enterKeyModeValue)
+    val imeView = androidx.compose.ui.platform.LocalView.current
+    fun dropStaleComposition() {
+        // Sending while the keyboard still has a word under composition leaves the IME composing text that is
+        // about to be cleared: it then eats the following Enter to "confirm" it and Enter-to-send dies until the
+        // app restarts. Reset the input connection first, then let onSend empty the field.
+        if (state.input.composition != null) runCatching {
+            imeView.context.getSystemService(android.view.inputmethod.InputMethodManager::class.java).restartInput(imeView)
+        }
+    }
+    val enterSend: () -> Unit = {
+        // Busy with nothing typed is the stop button: Enter only sends a ready message, never stops a running task.
+        // The "/" popup owns Enter while it is open (SlashMenu shows while state.slashToken != null): do not send the raw word.
+        if (state.canSend && state.slashToken == null) { dropStaleComposition(); app.ocmobile.data.Haptics.send(); onSend() }
+    }
+    val enterKeyModifier = Modifier.onPreviewKeyEvent { event ->
+        val ne = event.nativeKeyEvent
+        // Ask the event itself whether a real keyboard sent it: the Configuration flags go stale on tablets whose
+        // keyboard is folded and unfolded (or reported as UNDEFINED), which made Enter stop sending until a relaunch.
+        val software = (ne.flags and android.view.KeyEvent.FLAG_SOFT_KEYBOARD) != 0 || ne.deviceId == android.view.KeyCharacterMap.VIRTUAL_KEYBOARD
+        // Read the setting here, not the value captured when this composable last ran: picking a mode in Settings
+        // must change what the very next Enter does, without restarting the app.
+        val mode = enterKeyModeFromPref(Graph.prefs.enterKeyModeValue)
+        if (event.type == KeyEventType.KeyDown &&
+            (event.key == Key.Enter || event.key == Key.NumPadEnter) &&
+            enterShouldSend(mode, !software, event.isShiftPressed)) {
+            if (ne.repeatCount == 0) enterSend()
+            true
+        } else false
+    }
+    val kbOptions = if (enterMode == EnterKeyMode.Always) KeyboardOptions(imeAction = ImeAction.Send) else KeyboardOptions.Default
+    val kbActions = if (enterMode == EnterKeyMode.Always) KeyboardActions(onSend = {
+        // the IME's enter button outlives a setting change: still send only while the choice is "always"
+        if (enterKeyModeFromPref(Graph.prefs.enterKeyModeValue) == EnterKeyMode.Always) enterSend()
+    }) else KeyboardActions.Default
+    // a new choice changes the keyboard's own enter button: refresh the input connection instead of waiting for a relaunch
+    androidx.compose.runtime.LaunchedEffect(enterMode) {
+        if (focused) runCatching {
+            imeView.context.getSystemService(android.view.inputmethod.InputMethodManager::class.java).restartInput(imeView)
+        }
+    }
+
+    var offer by remember(suggestions) { androidx.compose.runtime.mutableIntStateOf(0) }
+    val offered = suggestions.getOrNull(offer)?.takeIf { look == "cloud" && !busy && !dashed && !dict.active && state.text.isEmpty() && state.attachments.isEmpty() }
     Column(modifier) {
     SlashMenu(state, nav)
+    if (look == "cloud") Perch(offered != null && !busy && !dict.active && !dashed) { if (suggestions.size > 1) { haptic(); offer = (offer + 1) % suggestions.size } }
     // skills and commands in the text in the accent color (dim blue in cl0udly)
     val known by Graph.catalog.commands.collectAsState()
     val names = remember(known) { known.map { it.name }.toSet() }
@@ -272,7 +348,7 @@ fun ComposerHost(
             }
         }
         if (look == "cloud" && !dict.active) {
-            val ready = busy || state.canSend
+            val ready = busy || state.canSend || offered != null
             // the call lives in + → Call; here the button only sends or stops
             val stopping = busy && !state.canSend
             CloudInput(
@@ -287,13 +363,17 @@ fun ComposerHost(
                         detectTapGestures { fieldFocus.requestFocus(); kb?.show() }
                     }, contentAlignment = Alignment.CenterStart) {
                         if (state.text.isEmpty()) {
-                            if (stopping && !focused) WorkingFor(sessionId) else Txt(placeholder, size = CLOUD_TEXT, color = c.textDim, maxLines = 1)
+                            if (stopping && !focused) WorkingFor(sessionId)
+                            else androidx.compose.animation.Crossfade(offered ?: "", animationSpec = tween(Mo.SMALL, easing = Mo.Out), label = "offer") { o -> // i18n-ignore
+                                if (o.isEmpty()) Txt(placeholder, size = CLOUD_TEXT, color = c.textDim, maxLines = 1) else Txt(o, size = CLOUD_TEXT, color = c.textDim, maxLines = 1, raw = true)
+                            }
                         }
                         BasicTextField(
                             value = state.input, onValueChange = { state.input = it }, visualTransformation = skillColors,
                             textStyle = TextStyle(color = c.text, fontSize = CLOUD_TEXT, fontFamily = Oc.body),
                             cursorBrush = SolidColor(c.text), maxLines = 6,
-                            modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus).onFocusChanged { focused = it.isFocused; if (it.isFocused) kb?.show() }
+                            keyboardOptions = kbOptions, keyboardActions = kbActions,
+                            modifier = enterKeyModifier.fillMaxWidth().focusRequester(fieldFocus).onFocusChanged { focused = it.isFocused; if (it.isFocused) kb?.show() }
                                 // a tap on a field that kept its focus with the keyboard down brings the keyboard back
                                 .pointerInput(Unit) {
                                     awaitEachGesture {
@@ -306,7 +386,7 @@ fun ComposerHost(
                 },
                 plus = { IconBtn(Ic.Plus, { haptic(); openPlus() }, size = 40.dp, iconSize = 22.dp, bg = androidx.compose.ui.graphics.lerp(cloudFill, c.text, 0.08f)) },
                 mic = { HoldMic({ haptic(); startDict() }, { takeDictation() }, 40.dp, androidx.compose.ui.graphics.lerp(cloudFill, c.text, 0.08f), c.text) },
-                send = { CloudSend(ready, stopping, readyCol, voice = onVoice?.let { v -> { haptic(); v() } }, onClick = { if (stopping) { haptic(); onStop() } else { app.ocmobile.data.Haptics.send(); onSend() } }) },
+                send = { CloudSend(ready, stopping, readyCol, voice = onVoice?.let { v -> { haptic(); v() } }, onClick = { if (stopping) { haptic(); onStop() } else { app.ocmobile.data.Haptics.send(); if (offered != null) onSuggest(offered) else onSend() } }) },
             )
         } else if (compact && !dict.active) Row(Modifier.fillMaxWidth().padding(if (look.kimiLike) 9.dp else 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconBtn(Ic.Plus, { haptic(); openPlus() }, size = 44.dp, bg = if (look.kimiLike) c.text.copy(alpha = 0.08f) else if (look == "claude") c.surfaceHigh else androidx.compose.ui.graphics.Color.Transparent)
@@ -315,7 +395,9 @@ fun ComposerHost(
                 BasicTextField(
                     value = state.input, onValueChange = { state.input = it }, visualTransformation = skillColors,
                     textStyle = TextStyle(color = c.text, fontSize = 17.sp, fontFamily = Oc.body),
-                    cursorBrush = SolidColor(c.text), maxLines = 6, modifier = Modifier.fillMaxWidth(),
+                    cursorBrush = SolidColor(c.text), maxLines = 6,
+                    keyboardOptions = kbOptions, keyboardActions = kbActions,
+                    modifier = enterKeyModifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
                 )
             }
             HoldMic({ haptic(); startDict() }, { takeDictation() }, 44.dp, null, c.text)
@@ -342,7 +424,8 @@ fun ComposerHost(
                 value = state.input, onValueChange = { state.input = it }, visualTransformation = skillColors,
                 textStyle = TextStyle(color = c.text, fontSize = 17.sp, fontFamily = Oc.body),
                 cursorBrush = SolidColor(c.text), maxLines = 8,
-                modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = kbOptions, keyboardActions = kbActions,
+                modifier = enterKeyModifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
             )
             }
         }
@@ -426,7 +509,7 @@ fun ComposerHost(
     if (state.showPlus) FloatMenu({ state.showPlus = false }, listOf(
         FloatItem("Camera", Ic.Camera) { openCamera() },
         FloatItem("Photos", Ic.Image) { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-        FloatItem("Files", Ic.FileUp) { files.launch(arrayOf("*/*")) },
+        FloatItem("Files", Ic.FileUp) { files.launch("*/*") },
         FloatItem("Connectors", Ic.Puzzle, dividerAbove = true) { nav.push(Route.Connectors) },
         FloatItem("Skills", Ic.Scroll) { nav.push(Route.Skills) },
         FloatItem("More", Ic.More) { state.showAdd = true },
@@ -443,7 +526,7 @@ fun ComposerHost(
                 camera.launch(u)
             },
             onPhotos = { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-            onFiles = { files.launch(arrayOf("*/*")) },
+            onFiles = { files.launch("*/*") },
             onVoice = onVoice,
             fromMenu = prefs.plusStyle == "popover" && !terminal,
         )
@@ -460,7 +543,7 @@ fun ComposerHost(
                 camera.launch(u)
             },
             onPhotos = { state.showAdd = false; photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-            onFiles = { state.showAdd = false; files.launch(arrayOf("*/*")) },
+            onFiles = { state.showAdd = false; files.launch("*/*") },
             onVoice = onVoice,
             attached = state.attachments.map { it.uri }.toSet(),
             onToggle = { u -> state.attachments.firstOrNull { it.uri == u }?.let { state.attachments.remove(it) } ?: state.attachments.add(Attachments.describe(ctx, u)) },
@@ -643,7 +726,7 @@ private fun AddSheet(
                     PickRow(if (t) "Attach file" else "Files", onFiles, icon = Ic.FileUp, trailing = if (t) "@" else null)
                     if (!t) Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().height(1.dp).background(c.border))
                     PickRow(if (t) "Switch permission" else "Permission", { page = "perm" }, icon = Ic.Shield, trailing = permLabel[prefs.permissionMode], chevron = !t)
-                    PickRow(if (t) "Switch agent" else "Agent", { page = "agent" }, icon = Ic.Bot, trailing = if (t) "tab · " + prefs.agent else prefs.agent.replaceFirstChar { it.uppercase() }, chevron = !t)
+                    PickRow(if (t) "Switch agent" else "Agent", { page = "agent" }, icon = Ic.Bot, trailing = if (t) "tab, " + prefs.agent else prefs.agent.replaceFirstChar { it.uppercase() }, chevron = !t)
                     PickRow(if (t) "Toggle plan mode" else "Plan mode", { prefs.agent = if (prefs.agent == "plan") "build" else "plan" }, icon = Ic.ListCheck, selected = !t && prefs.agent == "plan", trailing = if (t) (if (prefs.agent == "plan") "on" else "off") else null)
                     if (!t) Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().height(1.dp).background(c.border))
                     PickRow(if (t) "Connectors (MCP)" else "Connectors", { onDismiss(); nav.push(Route.Connectors) }, icon = Ic.Puzzle, chevron = !t)
@@ -674,6 +757,9 @@ fun ModelSheet(start: String = "main", onTeam: (() -> Unit)? = null, onDismiss: 
     val c = Oc.c
     val prefs = Graph.prefs
     val providers by Graph.catalog.providers.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(Unit) { Graph.catalog.askWhileEmpty() }
+    // opened with nothing in it: ask the server once more instead of saying there are no providers
+    androidx.compose.runtime.LaunchedEffect(Unit) { if (Graph.catalog.providers.value.none { it.models.isNotEmpty() }) runCatching { Graph.catalog.refresh() } }
     var page by remember { mutableStateOf(start) }
     var query by remember { mutableStateOf("") }
     val current = Graph.catalog.model(prefs.providerId, prefs.modelId)
@@ -708,6 +794,7 @@ fun ModelSheet(start: String = "main", onTeam: (() -> Unit)? = null, onDismiss: 
             }
             providers.filter { !prefs.providerHidden(it.id) || it.id == prefs.providerId }.forEach { p ->
                 val ms = p.models.values.filter { query.isBlank() || it.name.contains(query, true) || it.id.contains(query, true) }
+                    .filter { !prefs.modelHidden(p.id, it.id) || (prefs.providerId == p.id && prefs.modelId == it.id) }
                     .sortedWith(compareByDescending<app.ocmobile.api.ModelInfo> { it.release_date ?: "" }.thenBy { it.name })
                 if (ms.isNotEmpty()) {
                     item(key = "h-${p.id}") { ProviderHeader(p.id, p.name.ifBlank { p.id }) }
@@ -717,11 +804,14 @@ fun ModelSheet(start: String = "main", onTeam: (() -> Unit)? = null, onDismiss: 
                             m.limit?.context?.takeIf { it > 0 }?.let { add("${it / 1000}k ctx") }
                             if (m.supportsImages) add("images")
                             if (m.reasoning) add("reasoning")
-                        }.joinToString(" · ")
+                        }.joinToString(", ")
                         PickRow(m.name.ifBlank { m.id }, {
                             pickModel(p.id, m)
                             if (m.variantNames.isEmpty()) onDismiss()
-                        }, selected = sel, subtitle = meta.ifBlank { null })
+                        }, selected = sel, subtitle = meta.ifBlank { null }, onLongClick = {
+                            prefs.setModelHidden(p.id, m.id, true)
+                            app.ocmobile.Graph.chats.toasts.tryEmit(app.ocmobile.data.I18n.t("Hidden. Show hidden models at the bottom of the menu brings it back"))
+                        })
                     }
                 }
             }
@@ -842,6 +932,23 @@ private fun CloudSend(ready: Boolean, stopping: Boolean, readyCol: androidx.comp
     }
 }
 
+/** The cloud sitting on the input's top edge. It takes no room of its own, so nothing moves when it comes and goes. */
+@Composable
+private fun Perch(shown: Boolean, onTap: () -> Unit) {
+    val d = androidx.compose.ui.platform.LocalDensity.current
+    // whole pixels a cell, else a gap shows between the cloud and the edge it sits on
+    val side = with(d) { (kotlin.math.floor(42.dp.toPx() / 12f) * 12f).toDp() }
+    val seen by androidx.compose.animation.core.animateFloatAsState(if (shown) 1f else 0f, tween(Mo.SMALL, easing = Mo.Out), label = "perch")
+    if (seen == 0f && !shown) return
+    Box(
+        Modifier.layout { m, cons ->
+            val p = m.measure(cons.copy(minWidth = 0, minHeight = 0))
+            // the input starts 8dp lower; it comes up from behind the edge
+            layout(0, 0) { p.placeWithLayer(40.dp.roundToPx(), 8.dp.roundToPx() - p.height) { alpha = seen; translationY = (1f - seen) * 6.dp.toPx() } }
+        }.tap(scale = 1f, onClick = onTap),
+    ) { MiniCloudIcon(side, MiniMood.Idle) }
+}
+
 /** In the empty input while the agent works: how long it has been at it, so the wait has a shape. */
 @Composable
 private fun WorkingFor(sessionId: String?) {
@@ -868,8 +975,12 @@ private fun Modifier.dashedBorder(color: androidx.compose.ui.graphics.Color, rad
 internal fun pickModel(providerId: String, m: app.ocmobile.api.ModelInfo) {
     val prefs = Graph.prefs
     prefs.megaArmed = false
+    // each model keeps its own reasoning level: going to a model without levels and back reset it to Auto
+    val levels = prefs.variantByModel.split('\n').mapNotNull { l -> l.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap().toMutableMap()
+    levels["${prefs.providerId}/${prefs.modelId}"] = prefs.variant
     prefs.providerId = providerId; prefs.modelId = m.id
-    if (prefs.variant !in m.variantNames) prefs.variant = ""
+    prefs.variant = levels["$providerId/${m.id}"]?.takeIf { it in m.variantNames } ?: prefs.variant.takeIf { it in m.variantNames } ?: ""
+    prefs.variantByModel = levels.filterValues { it.isNotBlank() }.entries.toList().takeLast(40).joinToString("\n") { "${it.key}=${it.value}" }
     app.ocmobile.data.ChatModels.picked()
     val key = "$providerId/${m.id}"
     val recent = prefs.recentModels.split(',').filter { it.isNotBlank() }
@@ -905,7 +1016,7 @@ private fun ClaudeModelMain(current: app.ocmobile.api.ModelInfo?, onDismiss: () 
                     m.limit?.context?.takeIf { it > 0 }?.let { add("${it / 1000}k context") }
                     if (m.supportsImages) add("images")
                     if (m.reasoning) add("reasoning")
-                }.joinToString(" · ")
+                }.joinToString(", ")
                 Row(
                     Modifier.fillMaxWidth().background(c.surface).tap(scale = 1f) {
                         pickModel(pid, m)
@@ -951,7 +1062,7 @@ private fun ClaudeModelMain(current: app.ocmobile.api.ModelInfo?, onDismiss: () 
         }
         if (prefs.megaEnabled) Box(Modifier.padding(bottom = 14.dp)) {
             SettingsGroup {
-                SettingsRow("Mega search", subtitle = "Beta · searches the web for a long time", trailing = { if (prefs.megaArmed) Ico(Ic.Check, tint = c.link, size = 24.dp) }, onClick = { prefs.megaArmed = true; onDismiss() })
+                SettingsRow("Mega search", subtitle = "Beta, searches the web for a long time", trailing = { if (prefs.megaArmed) Ico(Ic.Check, tint = c.link, size = 24.dp) }, onClick = { prefs.megaArmed = true; onDismiss() })
             }
         }
         SettingsGroup {
@@ -964,13 +1075,25 @@ private fun ClaudeModelMain(current: app.ocmobile.api.ModelInfo?, onDismiss: () 
 
 /** ChatGPT and Kimi: the model as a "pill" in the top bar next to the menu (their input is one line). */
 @Composable
-fun TopModelPill(state: ComposerState) {
+fun TopModelPill(state: ComposerState, title: String? = null) {
     if (!Oc.look.compact) return
-    if (Oc.look.id.kimiLike) return KimiModelPill { state.showModel = true }
+    if (Oc.look.id.kimiLike && title == null) return KimiModelPill { state.showModel = true }
     val c = Oc.c
     val providers by Graph.catalog.providers.collectAsState()
     val prefs = Graph.prefs
     val name = providers.firstOrNull { it.id == prefs.providerId }?.models?.get(prefs.modelId)?.name?.takeIf { it.isNotBlank() } ?: prefs.modelId.ifBlank { "Model" }
+    // in a chat, as in ChatGPT: the chat's name on top and the model under it, one tap still picks the model
+    if (title != null) return Row(
+        Modifier.padding(start = 6.dp).height(48.dp).widthIn(max = 230.dp).clip(CircleShape).background(c.surfaceHigh.copy(alpha = 0.7f))
+            .border(1.dp, c.border, CircleShape).tap(scale = 0.97f) { state.showModel = true }.padding(start = 18.dp, end = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f, fill = false)) {
+            Txt(title, size = 15.sp, weight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1, raw = true, lineHeight = 18.sp)
+            Txt(if (prefs.megaEnabled && prefs.megaArmed) "Mega search" else name, size = 12.sp, color = c.textDim, maxLines = 1, lineHeight = 15.sp)
+        }
+        Spacer(Modifier.width(6.dp)); Ico(Ic.ChevronDown, tint = c.textDim, size = 14.dp)
+    }
     Row(
         Modifier.padding(start = 6.dp).height(40.dp).widthIn(max = 220.dp).clip(CircleShape).background(c.surfaceHigh).tap(scale = 0.97f) { state.showModel = true }.padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,

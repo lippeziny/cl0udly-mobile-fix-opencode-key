@@ -46,7 +46,7 @@ fun changedFiles(parts: List<Part>): List<String> {
     return out.toList()
 }
 
-/** "Files · 3" under a reply: a list of what it changed, each opening in the app's file viewer. */
+/** "Files, 3" under a reply: a list of what it changed, each opening in the app's file viewer. */
 @Composable
 fun ReplyFilesButton(files: List<String>, directory: String?) {
     val c = Oc.c
@@ -58,7 +58,7 @@ fun ReplyFilesButton(files: List<String>, directory: String?) {
         Ico(Ic.File, tint = c.textDim, size = 16.dp)
         Spacer(Modifier.width(8.dp))
         Txt("Files", size = 14.sp, color = c.text)
-        Txt(" · ${files.size}", size = 14.sp, color = c.textDim)
+        Txt(", ${files.size}", size = 14.sp, color = c.textDim)
     }
     if (open) FilesSheet("Files", files, directory) { open = false }
 }

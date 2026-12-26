@@ -145,23 +145,37 @@ private fun Surface(
     // 4 dp on screen whatever the photo's size
     val pen = with(androidx.compose.ui.platform.LocalDensity.current) { 4.dp.toPx() } / s
     fun toImg(p: Offset) = Offset((p.x - ox) / s, (p.y - oy) / s)
+    // the gesture reads the newest frame: keyed on it, every move restarted the gesture, so a handle went 1 cm and let go
+    val frame by androidx.compose.runtime.rememberUpdatedState(crop)
     Canvas(
-        Modifier.fillMaxSize().pointerInput(mode, s, crop) {
+        Modifier.fillMaxSize().pointerInput(mode, s) {
             detectDragGestures(
                 onDragStart = { p ->
                     if (mode == "draw") live = listOf(toImg(p))
-                    else crop?.let { r ->
-                        // which corner is under the finger; the middle moves the whole frame
+                    else frame?.let { r ->
+                        // a corner under the finger, else a side (its line), else the middle moves the whole frame
                         val q = toImg(p)
                         val corners = listOf(r.topLeft, r.topRight, r.bottomLeft, r.bottomRight)
-                        val near = corners.indexOfFirst { (it - q).getDistance() < 48.dp.toPx() / s }
-                        grab = if (near >= 0) near else if (r.contains(q)) 4 else -1
+                        val reach = 48.dp.toPx() / s
+                        val near = corners.indexOfFirst { (it - q).getDistance() < reach }
+                        val side = reach * 0.7f
+                        val inY = q.y in r.top - side..r.bottom + side
+                        val inX = q.x in r.left - side..r.right + side
+                        grab = when {
+                            near >= 0 -> near
+                            inY && kotlin.math.abs(q.x - r.left) < side -> 5
+                            inX && kotlin.math.abs(q.y - r.top) < side -> 6
+                            inY && kotlin.math.abs(q.x - r.right) < side -> 7
+                            inX && kotlin.math.abs(q.y - r.bottom) < side -> 8
+                            r.contains(q) -> 4
+                            else -> -1
+                        }
                     }
                 },
                 onDrag = { ch, d ->
                     ch.consume()
                     if (mode == "draw") live = live + toImg(ch.position)
-                    else crop?.let { r ->
+                    else frame?.let { r ->
                         val dx = d.x / s
                         val dy = d.y / s
                         val w = img.width.toFloat()
@@ -177,6 +191,10 @@ private fun Surface(
                                 val my = dy.coerceIn(-r.top, h - r.bottom)
                                 r.translate(mx, my)
                             }
+                            5 -> Rect((r.left + dx).coerceIn(0f, r.right - min), r.top, r.right, r.bottom)
+                            6 -> Rect(r.left, (r.top + dy).coerceIn(0f, r.bottom - min), r.right, r.bottom)
+                            7 -> Rect(r.left, r.top, (r.right + dx).coerceIn(r.left + min, w), r.bottom)
+                            8 -> Rect(r.left, r.top, r.right, (r.bottom + dy).coerceIn(r.top + min, h))
                             else -> r
                         }
                         onCrop(n)

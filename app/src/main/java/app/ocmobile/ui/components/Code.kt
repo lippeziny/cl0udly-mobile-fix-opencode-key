@@ -1,5 +1,6 @@
 package app.ocmobile.ui.components
 
+import app.ocmobile.ui.openIn
 import app.ocmobile.ui.theme.Mo
 
 import androidx.compose.animation.AnimatedContent
@@ -22,6 +23,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
@@ -35,38 +39,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.ocmobile.Graph
 import app.ocmobile.ui.theme.Ic
 import app.ocmobile.ui.theme.Oc
-import app.ocmobile.ui.theme.OcColors
 import kotlinx.coroutines.delay
 
 /**
- * Code in replies and in the agent's steps: a card with the language (or file) on top, line numbers
- * down the side and colors for keywords, strings, comments and numbers, all from the theme.
+ * Code in replies and in the agent's steps: the language (or the file) on top, line numbers down the side, colours
+ * from [highlight]. While the agent still types it ([live]) a long one is a window on its last lines with the count
+ * going up, so the writing is seen and the chat doesn't run away; done, it opens from its first line.
  */
 @Composable
-fun CodeBlock(code: String, lang: String = "", modifier: Modifier = Modifier, file: String? = null) {
+fun CodeBlock(code: String, lang: String = "", modifier: Modifier = Modifier, file: String? = null, live: Boolean = false, start: Int = 1) {
     val c = Oc.c
     val wrap = Graph.prefs.wrapLines
     val text = code.trimEnd('\n')
     val lines = remember(text) { text.lines() }
-    // long code opens folded: the first lines and a row to show the rest
-    var all by remember(text) { mutableStateOf(lines.size <= FOLD_AT) }
-    val shown = if (all) text else lines.take(FOLD_KEEP).joinToString("\n")
-    val shape = Oc.round(16.dp)
+    // long code opens folded: the first lines and a row to show the rest; opened by hand it stays open while it grows
+    var opened by remember { mutableStateOf(false) }
+    val all = opened || lines.size <= FOLD_AT
     // prose (a prompt, a list, a letter) in a code block: no numbers, no colors on "1." and quotes, and it
     // wraps, so it reads like text in a box instead of a strip you scroll sideways
     val prose = file == null && lang.lowercase() in PROSE
@@ -74,31 +72,38 @@ fun CodeBlock(code: String, lang: String = "", modifier: Modifier = Modifier, fi
     // an unlabelled fence holding a whole Markdown page (headings, tables, bold) is one too: the models often
     // forget to write "md" on it, and then the reader got raw "##" and "**"
     val doc = file?.let { it.endsWith(".md") || it.endsWith(".markdown") } ?: (lang.lowercase() in DOC || (lang.isBlank() && remember(text) { looksLikeMarkdown(text) }))
-    val styled = remember(shown, lang, c) { if (prose) AnnotatedString(shown) else highlight(shown, lang, c) }
+    val window = live && !prose && !doc && lines.size > LIVE_LINES
+    val from = if (window) lines.size - LIVE_LINES else 0
+    val shown = when { window -> lines.drop(from).joinToString("\n"); all || live -> text; else -> lines.take(FOLD_KEEP).joinToString("\n") }
+    val name = lang.ifBlank { file?.substringAfterLast('.', "").orEmpty() }
+    val styled = remember(shown, name, c) { if (prose) AnnotatedString(shown) else highlight(shown, name, c) }
     val numbers = !prose && lines.size > 1
-    Column(modifier.fillMaxWidth().clip(shape).background(c.codeBg).border(1.dp, c.border.copy(alpha = 0.6f), shape)) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (file != null || lang.isNotBlank()) Txt(file?.substringAfterLast('/') ?: lang, size = 14.sp, color = c.textDim, family = Oc.mono, maxLines = 1, raw = true, modifier = Modifier.weight(1f).padding(vertical = 10.dp))
-            else Txt("Code", size = 14.sp, color = c.textDim, maxLines = 1, modifier = Modifier.weight(1f).padding(vertical = 10.dp))
-            CopyButton(text)
-            CodeMore(text, lang, file)
+    val shape = Oc.round(16.dp)
+    Column(modifier.fillMaxWidth().clip(shape).background(c.codeBg)) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp).height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (file != null || lang.isNotBlank()) Txt(file?.substringAfterLast('/') ?: languageName(lang), size = 14.sp, color = c.textDim, weight = androidx.compose.ui.text.font.FontWeight.Medium, maxLines = 1, raw = true, modifier = Modifier.weight(1f))
+            else Txt("Code", size = 14.sp, color = c.textDim, weight = androidx.compose.ui.text.font.FontWeight.Medium, maxLines = 1, modifier = Modifier.weight(1f))
+            if (live) { if (numbers) Txt("${lines.size} lines", size = 13.sp, color = c.textDim, modifier = Modifier.padding(end = 12.dp)) }
+            else { CopyButton(text); CodeMore(text, lang, file) }
         }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(c.border.copy(alpha = 0.5f)))
-        if (doc) Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = if (all) 14.dp else 4.dp)) { Markdown(shown) }
-        else Row(Modifier.padding(top = 12.dp, bottom = if (all) 14.dp else 4.dp)) {
+        if (doc) Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = if (all) 16.dp else 4.dp)) { Markdown(shown) }
+        else Row(Modifier.padding(top = 2.dp, bottom = if (all || live) 16.dp else 4.dp).then(if (window) Modifier.fadeTop(c.codeBg) else Modifier)) {
             // numbers stay put while the code scrolls sideways
             if (numbers) Text(
-                (1..shown.lines().size).joinToString("\n"), color = c.textDim.copy(alpha = 0.4f), fontFamily = Oc.mono, fontSize = blockSp(-2), lineHeight = blockLh(),
-                textAlign = TextAlign.End, softWrap = false, modifier = Modifier.padding(start = 12.dp, end = 12.dp),
+                (from + start until from + start + 1 + shown.count { it == '\n' }).joinToString("\n"), color = c.textDim.copy(alpha = 0.4f), fontFamily = Oc.mono, fontSize = blockSp(-2), lineHeight = blockLh(),
+                textAlign = TextAlign.End, softWrap = false, modifier = Modifier.padding(start = 12.dp, end = 12.dp).widthIn(min = 16.dp),
             )
             val body = @Composable {
                 Text(styled, color = c.text, fontFamily = Oc.mono, fontSize = blockSp(0), lineHeight = blockLh(), softWrap = wrap || prose,
                     modifier = Modifier.padding(start = if (numbers) 0.dp else 16.dp, end = 16.dp))
             }
-            if (wrap || prose) Box(Modifier.weight(1f)) { body() } else Box(Modifier.weight(1f).horizontalScroll(rememberScrollState())) { body() }
+            if (wrap || prose) Box(Modifier.weight(1f)) { body() } else {
+                val side = rememberScrollState()
+                Box(Modifier.weight(1f).fadeSides(side, c.codeBg).horizontalScroll(side)) { body() }
+            }
         }
-        if (!all) Row(
-            Modifier.fillMaxWidth().tap(scale = 1f) { all = true }.padding(horizontal = 14.dp, vertical = 10.dp),
+        if (!all && !live) Row(
+            Modifier.fillMaxWidth().tap(scale = 1f) { opened = true }.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
         ) {
             Txt("Show all ${lines.size} lines", size = 13.sp, color = c.textDim)
@@ -106,6 +111,22 @@ fun CodeBlock(code: String, lang: String = "", modifier: Modifier = Modifier, fi
             Ico(Ic.ChevronDown, tint = c.textDim, size = 16.dp)
         }
     }
+}
+
+/** A line that goes on past the edge melts into it, so it reads as "there is more" and not as cut off. */
+internal fun Modifier.fadeSides(s: androidx.compose.foundation.ScrollState, bg: Color): Modifier = drawWithContent {
+    drawContent()
+    val w = 28.dp.toPx()
+    val right = ((s.maxValue - s.value) / w).coerceIn(0f, 1f); val left = (s.value / w).coerceIn(0f, 1f)
+    if (s.maxValue != Int.MAX_VALUE && right > 0f) drawRect(Brush.horizontalGradient(listOf(bg.copy(alpha = 0f), bg.copy(alpha = right)), size.width - w, size.width), androidx.compose.ui.geometry.Offset(size.width - w, 0f), androidx.compose.ui.geometry.Size(w, size.height))
+    if (left > 0f) drawRect(Brush.horizontalGradient(listOf(bg.copy(alpha = left), bg.copy(alpha = 0f)), 0f, w), size = androidx.compose.ui.geometry.Size(w, size.height))
+}
+
+/** The lines above the window go up into the block's own colour. */
+internal fun Modifier.fadeTop(bg: Color): Modifier = drawWithContent {
+    drawContent()
+    val h = 34.dp.toPx()
+    drawRect(Brush.verticalGradient(listOf(bg, bg.copy(alpha = 0f)), 0f, h), size = androidx.compose.ui.geometry.Size(size.width, h))
 }
 
 /** "⋯" on a code block: save it as a file, or open a web page in the preview. */
@@ -127,7 +148,7 @@ private fun CodeMore(code: String, lang: String, file: String?) {
         if (open) androidx.compose.ui.window.Popup(alignment = Alignment.TopEnd, offset = androidx.compose.ui.unit.IntOffset(0, 110), onDismissRequest = { open = false },
             properties = androidx.compose.ui.window.PopupProperties(focusable = true)) {
             val shape = RoundedCornerShape(18.dp)
-            Column(Modifier.width(220.dp).clip(shape).background(c.surface.copy(alpha = 0.94f)).border(1.dp, c.border, shape).padding(vertical = 6.dp)) {
+            Column(Modifier.width(220.dp).clip(shape).background(c.surface).border(1.dp, c.border, shape).padding(vertical = 6.dp)) {
                 @Composable fun item(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, act: () -> Unit) = Row(
                     Modifier.fillMaxWidth().tap(scale = 1f) { open = false; act() }.padding(horizontal = 18.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -137,9 +158,10 @@ private fun CodeMore(code: String, lang: String, file: String?) {
                     val b64 = android.util.Base64.encodeToString(code.toByteArray(), android.util.Base64.NO_WRAP)
                     Graph.chats.openRequest.value = "route:preview:data:" + (if (ext == "svg") "image/svg+xml" else "text/html") + ";base64," + b64
                 }
+                item(Ic.Diff, if (Graph.prefs.wrapLines) "Don't wrap lines" else "Wrap long lines") { Graph.prefs.wrapLines = !Graph.prefs.wrapLines }
                 item(Ic.Share, "Share") {
                     val i = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, code)
-                    ctx.startActivity(android.content.Intent.createChooser(i, null).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    ctx.openIn(android.content.Intent.createChooser(i, null).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
             }
         }
@@ -153,6 +175,8 @@ private val EXT = mapOf(
 
 private const val FOLD_AT = 40
 private const val FOLD_KEEP = 24
+/** How much of a long block is seen while it is being typed. */
+private const val LIVE_LINES = 16
 
 /**
  * Copy that answers in place: the icon turns into a check with a short tick under the finger and turns
@@ -185,73 +209,6 @@ object UiRequests {
 /** Android 13+ confirms a copy itself; before that a toast does, so the two never show at once. */
 fun copiedNote() { if (android.os.Build.VERSION.SDK_INT < 33) Graph.chats.toasts.tryEmit("Copied") }
 
-/** Colors for code, picked from the theme so it fits every look, light and dark. */
-private class CodePalette(c: OcColors) {
-    val keyword = c.accent
-    val string = lerp(c.ok, c.text, 0.25f)
-    val number = lerp(c.warn, c.text, 0.2f)
-    val comment = c.textDim.copy(alpha = 0.75f)
-    val call = lerp(c.link, c.text, 0.35f)
-    val type = lerp(c.accent, c.text, 0.45f)
-}
-
-private val KEYWORDS = setOf(
-    // shared by most languages people ask about
-    "if", "else", "for", "while", "do", "return", "break", "continue", "switch", "case", "default", "try", "catch", "finally", "throw",
-    "class", "interface", "enum", "struct", "new", "this", "self", "super", "import", "from", "export", "package", "as", "in", "is",
-    "true", "false", "null", "nil", "None", "True", "False", "undefined", "void", // i18n-ignore
-    // JS/TS
-    "const", "let", "var", "function", "async", "await", "yield", "typeof", "instanceof", "extends", "implements", "static", "public", "private", "protected", "readonly", "type",
-    // Kotlin/Java/Swift
-    "fun", "val", "when", "object", "data", "sealed", "override", "open", "internal", "companion", "lateinit", "final", "abstract", "func", "guard", "init", "where",
-    // Python/Ruby/Rust/Go
-    "def", "lambda", "pass", "with", "elif", "and", "or", "not", "end", "fn", "mut", "impl", "pub", "use", "mod", "match", "loop", "go", "defer", "chan", "range", "map",
-    // shell
-    "then", "fi", "esac", "done", "echo", "export", "local", "sudo",
-)
-
-private val TOKENS = Regex(
-    """(//[^\n]*|#(?!include)[^\n]*|/\*[\s\S]*?\*/|--[^\n]*)""" +
-        """|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)""" +
-        """|(\b\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?\b|\b0x[0-9a-fA-F]+\b)""" +
-        """|([A-Za-z_][A-Za-z0-9_]*)""",
-)
-
-/** Light highlighting by token, good enough for reading on a phone; plain text and logs stay plain. */
-fun highlight(code: String, lang: String, c: OcColors): AnnotatedString {
-    val l = lang.lowercase()
-    if (l in setOf("text", "txt", "output", "log", "error", "plain")) return AnnotatedString(code)
-    val p = CodePalette(c)
-    // "#" starts a comment only where it does (shell, Python, Ruby, YAML...), not in C or CSS colors
-    val hashComments = l in setOf("sh", "bash", "shell", "zsh", "py", "python", "rb", "ruby", "yaml", "yml", "toml", "r", "perl", "dockerfile", "makefile", "conf", "ini")
-    val dashComments = l in setOf("sql", "lua", "haskell", "hs")
-    return buildAnnotatedString {
-        var at = 0
-        for (m in TOKENS.findAll(code)) {
-            val v = m.value
-            val style = when {
-                m.groups[1] != null -> when {
-                    v.startsWith("#") && !hashComments -> null
-                    v.startsWith("--") && !dashComments -> null
-                    else -> SpanStyle(color = p.comment, fontStyle = FontStyle.Italic)
-                }
-                m.groups[2] != null -> SpanStyle(color = p.string)
-                m.groups[3] != null -> SpanStyle(color = p.number)
-                v in KEYWORDS -> SpanStyle(color = p.keyword)
-                // a name followed by "(" is a call; a capitalized name is a type
-                code.getOrNull(m.range.last + 1) == '(' -> SpanStyle(color = p.call)
-                v.first().isUpperCase() && v.length > 1 && v.any { it.isLowerCase() } -> SpanStyle(color = p.type)
-                else -> null
-            }
-            if (style == null) continue
-            append(code.substring(at, m.range.first))
-            withStyle(style) { append(v) }
-            at = m.range.last + 1
-        }
-        append(code.substring(at))
-    }
-}
-
 /**
  * A file edit as in a code review: the file and +added −removed on top, the old and new line numbers
  * down the side, added lines green and removed ones red, the code itself highlighted.
@@ -266,20 +223,23 @@ fun DiffView(diff: String, file: String? = null) {
     val removed = rows.count { it.kind == '-' }
     var all by remember(diff) { mutableStateOf(rows.size <= 80) }
     val shape = Oc.round(16.dp)
-    Column(Modifier.fillMaxWidth().clip(shape).background(c.codeBg).border(1.dp, c.border.copy(alpha = 0.6f), shape)) {
-        Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Txt(name?.substringAfterLast('/') ?: "changes", size = 13.sp, color = c.textDim, family = Oc.mono, maxLines = 1, modifier = Modifier.weight(1f, fill = false).padding(vertical = 10.dp))
-            Spacer(Modifier.width(10.dp))
-            if (added > 0) Txt("+$added", size = 13.sp, color = c.ok, family = Oc.mono)
-            if (added > 0 && removed > 0) Spacer(Modifier.width(6.dp))
-            if (removed > 0) Txt("−$removed", size = 13.sp, color = c.danger, family = Oc.mono)
-            Spacer(Modifier.weight(1f))
+    Column(Modifier.fillMaxWidth().clip(shape).background(c.codeBg)) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Txt(name?.substringAfterLast('/') ?: "changes", size = 14.sp, color = c.textDim, weight = androidx.compose.ui.text.font.FontWeight.Medium, maxLines = 1, modifier = Modifier.weight(1f, fill = false).padding(vertical = 10.dp))
+                Spacer(Modifier.width(10.dp))
+                if (added > 0) Txt("+$added", size = 13.sp, color = c.ok, family = Oc.mono)
+                if (added > 0 && removed > 0) Spacer(Modifier.width(6.dp))
+                if (removed > 0) Txt("−$removed", size = 13.sp, color = c.danger, family = Oc.mono)
+            }
             CopyButton(rows.filter { it.kind != '-' && it.kind != '@' }.joinToString("\n") { it.text })
         }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(c.border.copy(alpha = 0.5f)))
         val shown = if (all) rows else rows.take(60)
-        Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-            Column(Modifier.padding(vertical = 6.dp)) {
+        val side = rememberScrollState()
+        // a changed line is coloured across the whole block, not only as far as its text goes
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().fadeSides(side, c.codeBg)) {
+            val full = maxWidth
+            Box(Modifier.horizontalScroll(side)) { Column(Modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max).widthIn(min = full).padding(top = 2.dp, bottom = 10.dp)) {
                 shown.forEach { r ->
                     if (r.kind == '@') {
                         Text("⋯", color = c.textDim.copy(alpha = 0.6f), fontFamily = Oc.mono, fontSize = codeSp(12), lineHeight = codeLh(), modifier = Modifier.padding(start = 14.dp, top = 2.dp, bottom = 2.dp))
@@ -290,14 +250,14 @@ fun DiffView(diff: String, file: String? = null) {
                         '-' -> c.danger.copy(alpha = .13f) to c.danger
                         else -> Color.Transparent to c.textDim
                     }
-                    Row(Modifier.background(bg)) {
+                    Row(Modifier.fillMaxWidth().background(bg)) {
                         Text(r.num?.toString().orEmpty(), color = c.textDim.copy(alpha = 0.45f), fontFamily = Oc.mono, fontSize = codeSp(12), lineHeight = codeLh(),
                             textAlign = TextAlign.End, softWrap = false, modifier = Modifier.width(36.dp).padding(end = 6.dp))
                         if (app.ocmobile.Graph.prefs.diffSigns) Text(if (r.kind == ' ') " " else r.kind.toString().replace('-', '−'), color = mark, fontFamily = Oc.mono, fontSize = codeSp(12), lineHeight = codeLh(), softWrap = false, modifier = Modifier.width(14.dp))
                         Text(remember(r.text, lang, c) { highlight(r.text, lang.ifBlank { "code" }, c) }, color = c.text, fontFamily = Oc.mono, fontSize = codeSp(12), lineHeight = codeLh(), softWrap = false, modifier = Modifier.padding(end = 14.dp))
                     }
                 }
-            }
+            } }
         }
         if (!all) Row(
             Modifier.fillMaxWidth().tap(scale = 1f) { all = true }.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -311,9 +271,9 @@ fun DiffView(diff: String, file: String? = null) {
 }
 
 /** One line of a unified diff: '+', '-', ' ' or '@' (a gap between hunks), with the line number in the new file (old for removed). */
-private class DiffRow(val kind: Char, val text: String, val num: Int?, val file: String? = null)
+internal class DiffRow(val kind: Char, val text: String, val num: Int?, val file: String? = null)
 
-private fun parseDiff(diff: String): List<DiffRow> {
+internal fun parseDiff(diff: String): List<DiffRow> {
     val out = ArrayList<DiffRow>()
     var old = 0; var new = 0
     var file: String? = null
@@ -336,7 +296,7 @@ private fun parseDiff(diff: String): List<DiffRow> {
 }
 
 /** Code and diff text follows Settings → Layout → Code text size: [base] is its size at "Normal". */
-private fun codeSp(base: Int) = (base + ((app.ocmobile.Graph.prefs.codeSize.toIntOrNull() ?: 12) - 12)).sp
+internal fun codeSp(base: Int) = (base + ((app.ocmobile.Graph.prefs.codeSize.toIntOrNull() ?: 12) - 12)).sp
 /** Code in a reply reads from arm's length: 15 sp at the default size, airy lines; the diff view stays denser. */
 private fun blockSp(delta: Int) = (15 + delta + ((app.ocmobile.Graph.prefs.codeSize.toIntOrNull() ?: 12) - 12)).sp
 private fun blockLh() = ((15 + ((app.ocmobile.Graph.prefs.codeSize.toIntOrNull() ?: 12) - 12)) * 3 / 2).sp
@@ -361,4 +321,4 @@ internal fun looksLikeMarkdown(t: String): Boolean {
 /** Fences that hold a Markdown document. */
 private val DOC = setOf("md", "markdown", "mdx")
 
-private fun codeLh() = ((app.ocmobile.Graph.prefs.codeSize.toIntOrNull() ?: 12) * 19 / 12).sp
+internal fun codeLh() = ((app.ocmobile.Graph.prefs.codeSize.toIntOrNull() ?: 12) * 19 / 12).sp

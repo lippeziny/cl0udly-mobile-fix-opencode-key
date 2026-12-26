@@ -240,7 +240,7 @@ private val GAMES = GAME_CARDS.map { it.first to it.second } + ("chess-history" 
  * hit; the mascot is quick but not almighty. Miss and it cheers, score on it and it gets angry.
  */
 @Composable
-private fun Pong() {
+internal fun Pong() {
     val c = Oc.c
     val haptic = rememberHaptic()
     val d = LocalDensity.current

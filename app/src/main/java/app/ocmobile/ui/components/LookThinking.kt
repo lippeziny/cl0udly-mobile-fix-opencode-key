@@ -98,7 +98,7 @@ private fun TerminalThinking(work: Work, modifier: Modifier) {
         Txt(frames[f.toInt().coerceIn(0, frames.length - 1)].toString(), size = 15.sp, color = c.accent, family = Oc.mono)
         Spacer(Modifier.width(10.dp))
         Txt(work.label, size = 15.sp, family = Oc.mono)
-        Txt("  ${s}s · stop to interrupt", size = 13.sp, color = c.textDim, family = Oc.mono, maxLines = 1)
+        Txt("  ${s}s, stop to interrupt", size = 13.sp, color = c.textDim, family = Oc.mono, maxLines = 1)
     }
 }
 
@@ -137,7 +137,7 @@ private fun KimiThinking(work: Work, modifier: Modifier) {
         KimiMascot(Modifier.size(28.dp), c.accent, thinking = true)
         Spacer(Modifier.width(10.dp))
         Box(Modifier.clip(CircleShape).background(c.surfaceHigh).padding(horizontal = 14.dp, vertical = 7.dp)) {
-            Txt(work.label + ".".repeat(dots.toInt().coerceAtMost(3)), size = 14.sp, color = c.textDim)
+            Txt(app.ocmobile.data.I18n.t(work.label) + ".".repeat(dots.toInt().coerceAtMost(3)), size = 14.sp, color = c.textDim, raw = true)
         }
     }
 }

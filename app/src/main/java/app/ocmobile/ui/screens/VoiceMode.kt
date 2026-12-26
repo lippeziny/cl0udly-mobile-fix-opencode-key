@@ -102,7 +102,7 @@ fun VoiceMode(sessionId: String?, forceCloud: Boolean = false, onClose: (String?
     val recognizer = remember { if (SpeechRecognizer.isRecognitionAvailable(ctx)) SpeechRecognizer.createSpeechRecognizer(ctx) else null }
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
     var listenNext by remember { mutableStateOf<() -> Unit>({}) }
-    // in the cloud look the conversation is with the mascot: it sits in the ring and speaks a little higher
+    // in the cloud look the voice is the cloud's: a little higher
     val cloud = Oc.look.id == "cloud" || forceCloud
 
     fun speak(text: String) {
@@ -193,21 +193,16 @@ fun VoiceMode(sessionId: String?, forceCloud: Boolean = false, onClose: (String?
         Box(Modifier.fillMaxSize().screenBackdrop("VoiceMode1")) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Spacer(Modifier.weight(1f))
-                Box(Modifier.size(260.dp), contentAlignment = Alignment.Center) {
-                    VoiceRing(talk, level, Modifier.fillMaxSize().tap(scale = 0.97f) {
-                        when (talk) {
-                            Talk.Speaking -> { tts?.stop(); talk = Talk.Idle; listen() } // interrupt, like in Claude
-                            Talk.Idle -> listen()
-                            Talk.Listening -> recognizer?.stopListening()
-                            Talk.Thinking -> {}
-                        }
-                    })
-                    // the cloud talks with you: it watches while you speak, thinks while the agent works, smiles while it answers
-                    if (cloud) app.ocmobile.ui.components.PixelCloud(
-                        Modifier.size(width = 104.dp, height = 72.dp), thinking = talk == Talk.Thinking, interactive = false,
-                        watching = talk == Talk.Listening, cue = talk,
-                    )
-                }
+                // one ink shape that listens, thinks and talks: its edge moves with your voice, it turns slowly
+                // while the agent works and swells with the reply (it was the mascot inside a ring of rays)
+                VoiceOrb(talk, level, Modifier.size(260.dp).tap(scale = 0.97f) {
+                    when (talk) {
+                        Talk.Speaking -> { tts?.stop(); talk = Talk.Idle; listen() } // interrupt, like in Claude
+                        Talk.Idle -> listen()
+                        Talk.Listening -> recognizer?.stopListening()
+                        Talk.Thinking -> {}
+                    }
+                })
                 Spacer(Modifier.height(28.dp))
                 AnimatedContent(talk, label = "talk", transitionSpec = { fadeIn(tween(Mo.SMALL, easing = Mo.Out)) togetherWith fadeOut(tween(Mo.TAP, easing = Mo.Out)) }) { t ->
                     Txt(
@@ -254,39 +249,39 @@ private fun RoundBtn(icon: androidx.compose.ui.graphics.vector.ImageVector, fill
 }
 
 /**
- * A ring of rays, no glow, only lines. Listening: rays stretch with the voice volume;
- * thinking: a light wave runs around; speaking: the ring gently "breathes" in waves.
+ * A flat ink shape, no glow and no rays. Idle it barely breathes; listening, its edge ripples with the voice;
+ * thinking, it draws in a little and turns, slightly oval; speaking, it swells and settles with the reply.
+ * Every change eases over, so moving between states never jumps.
  */
 @Composable
-private fun VoiceRing(talk: Talk, level: Float, modifier: Modifier) {
+private fun VoiceOrb(talk: Talk, level: Float, modifier: Modifier) {
     val c = Oc.c
-    val t = rememberInfiniteTransition(label = "ring")
-    val ph by t.animateFloat(0f, 1f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "ph")
+    val t = rememberInfiniteTransition(label = "orb")
+    val ph by t.animateFloat(0f, 1f, infiniteRepeatable(tween(4000, easing = LinearEasing)), label = "ph")
     val lv by animateFloatAsState(level, tween(Mo.TAP, easing = Mo.Out), label = "lv")
-    val accent = if (Oc.edition == "claude" || Oc.edition == "notebook") c.accent else c.link
+    val radius by animateFloatAsState(when (talk) { Talk.Thinking -> 0.27f; Talk.Speaking -> 0.32f; else -> 0.3f }, tween(Mo.SCREEN, easing = Mo.Out), label = "r")
+    val ripple by animateFloatAsState(if (talk == Talk.Listening) 1f else 0f, tween(Mo.MEDIUM, easing = Mo.Out), label = "ripple")
+    val oval by animateFloatAsState(if (talk == Talk.Thinking) 1f else 0f, tween(Mo.SCREEN, easing = Mo.Out), label = "oval")
+    val speak by animateFloatAsState(if (talk == Talk.Speaking) 1f else 0f, tween(Mo.MEDIUM, easing = Mo.Out), label = "speak")
+    val ink = if (talk == Talk.Idle) c.text.copy(alpha = 0.85f) else c.text
     Canvas(modifier) {
-        val n = 56
         val cx = size.width / 2; val cy = size.height / 2
-        val r0 = size.minDimension * 0.26f
-        val maxLen = size.minDimension * 0.22f
-        for (i in 0 until n) {
+        val p = ph * 2 * PI
+        // speech has a rhythm of its own: two slow waves give a believable rise and fall
+        val swell = speak * 0.06f * ((sin(p * 5).toFloat() + sin(p * 3.3).toFloat() + 2f) / 4f)
+        val base = size.minDimension * (radius + swell + 0.008f * sin(p * 2).toFloat())
+        val path = androidx.compose.ui.graphics.Path()
+        val n = 120
+        for (i in 0..n) {
             val a = i * 2 * PI / n
-            val wave = sin(a * 3 + ph * 2 * PI).toFloat()
-            val k = when (talk) {
-                Talk.Idle -> 0.18f + 0.04f * wave
-                Talk.Listening -> 0.16f + lv * (0.55f + 0.45f * ((sin(a * 5 - ph * 4 * PI).toFloat() + 1f) / 2f))
-                Talk.Thinking -> 0.14f + 0.3f * ((cos(a - ph * 2 * PI).toFloat() + 1f) / 2f).let { it * it * it }
-                Talk.Speaking -> 0.22f + 0.3f * ((sin(a * 4 + ph * 6 * PI).toFloat() + 1f) / 2f) * ((sin(ph * 10 * PI).toFloat() + 1.4f) / 2.4f)
-            }
-            val len = maxLen * k
-            val from = Offset(cx + cos(a).toFloat() * r0, cy + sin(a).toFloat() * r0)
-            val to = Offset(cx + cos(a).toFloat() * (r0 + len), cy + sin(a).toFloat() * (r0 + len))
-            val col = when (talk) {
-                Talk.Thinking -> accent.copy(alpha = 0.35f + 0.65f * ((cos(a - ph * 2 * PI).toFloat() + 1f) / 2f))
-                Talk.Idle -> c.textDim
-                else -> accent
-            }
-            drawLine(col, from, to, size.minDimension * 0.014f, StrokeCap.Round)
+            val edge = ripple * (0.02f + lv * 0.11f) * (0.6f * sin(a * 3 + p * 3).toFloat() + 0.4f * sin(a * 5 - p * 4).toFloat()) +
+                oval * 0.05f * cos(2 * (a - p)).toFloat() +
+                speak * 0.025f * sin(a * 4 + p * 6).toFloat()
+            val r = base * (1f + edge)
+            val x = cx + cos(a).toFloat() * r; val y = cy + sin(a).toFloat() * r
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
+        path.close()
+        drawPath(path, ink)
     }
 }

@@ -1,5 +1,6 @@
 package app.ocmobile.ui.screens
 
+import app.ocmobile.ui.openIn
 import app.ocmobile.ui.theme.screenBackdrop
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.heightIn
@@ -7,6 +8,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,8 +41,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import app.ocmobile.Graph
 import app.ocmobile.runtime.RuntimeState
+import app.ocmobile.ui.EnterKeyMode
 import app.ocmobile.ui.Nav
 import app.ocmobile.ui.Route
+import app.ocmobile.ui.enterKeyModeFromPref
+import app.ocmobile.ui.prefValue
 import app.ocmobile.ui.components.ChoiceRow
 import app.ocmobile.ui.components.Chip
 import app.ocmobile.ui.components.Ico
@@ -57,6 +63,7 @@ import app.ocmobile.ui.components.Txt
 import app.ocmobile.ui.theme.AppIcons
 import app.ocmobile.ui.theme.Ic
 import app.ocmobile.ui.theme.Oc
+import app.ocmobile.ui.components.riseIn
 
 @Composable
 fun ChoiceDialog(title: String, options: List<Triple<String, String, ImageVector?>>, selected: String, onSelect: (String) -> Unit, onDismiss: () -> Unit) {
@@ -76,31 +83,39 @@ fun SettingsScreen(nav: Nav, onMenu: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val rt by Graph.runtime.state.collectAsState()
+    val eg by app.ocmobile.runtime.Egress.state.collectAsState()
     val providers by Graph.catalog.providers.collectAsState()
     var dialog by remember { mutableStateOf<String?>(null) }
     var modelSheet by remember { mutableStateOf(false) }
     var iconSheet by remember { mutableStateOf(false) }
     val hasGo = providers.any { it.id == "opencode-go" }
+    // providers connected on top of the free OpenCode models: Go, Claude, ChatGPT, a key, a custom one
+    val own = providers.filter { it.id != "opencode" }
+    val plan = if (hasGo) "Go" else own.firstOrNull()?.name
     val modelLabel = Graph.catalog.selectedLabel()
     val serverText = when (rt) {
-        is RuntimeState.Running -> "Running · OpenCode ${(rt as RuntimeState.Running).version}"
+        is RuntimeState.Running -> "Running, OpenCode ${(rt as RuntimeState.Running).version}"
         is RuntimeState.Starting -> "Starting…"
         is RuntimeState.Crashed -> "Crashed"
         else -> "Stopped"
     }
 
-    Column(Modifier.fillMaxSize().screenBackdrop("SettingsScreen1")) {
+    val almost = Oc.almost
+    // cl0udly: tiles filled like Claude's, no outline; other looks keep their outlined cards
+    val card = if (almost) Modifier.clip(Oc.round(22.dp)).background(c.surface) else Modifier.clip(Oc.round(22.dp)).border(1.dp, c.border, Oc.round(22.dp))
+    Box(Modifier.fillMaxSize().screenBackdrop("SettingsScreen1")) {
+    Column(Modifier.fillMaxSize()) {
         TopBar("Settings", left = { app.ocmobile.ui.components.MenuBtn(onMenu) }, right = { IconBtn(Ic.Info, { nav.push(Route.About) }) }, serif = true)
-        Column(Modifier.weight(1f).verticalScroll(app.ocmobile.ui.components.rememberKeptScroll("SettingsScreen")).navigationBarsPadding().padding(bottom = 32.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(app.ocmobile.ui.components.rememberKeptScroll("SettingsScreen")).navigationBarsPadding().padding(bottom = if (almost) 96.dp else 32.dp)) {
             // Account card (in Messenger, a profile like in Telegram)
             if (Oc.look.id == "messenger") Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Avatar(96.dp) { nav.push(Route.Profile) }
                 Spacer(Modifier.height(12.dp))
                 Txt(prefs.userName.ifBlank { "OpenCode" }, size = 22.sp, weight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-                Txt(if (hasGo) "OpenCode Go" else "free models", size = 14.sp, color = c.link, modifier = Modifier.padding(top = 2.dp))
+                Txt(if (hasGo) "OpenCode Go" else plan ?: "free models", size = 14.sp, color = c.link, modifier = Modifier.padding(top = 2.dp))
             } else Row(
-                Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(Oc.round(22.dp)).border(1.dp, c.border, Oc.round(22.dp))
-                    .clickable { nav.push(if (prefs.signedIn.isBlank()) Route.Login else Route.Providers) }.padding(horizontal = 20.dp, vertical = 18.dp),
+                Modifier.padding(horizontal = 16.dp).fillMaxWidth().riseIn(0).then(card)
+                    .clickable { nav.push(if (prefs.signedIn.isBlank()) Route.Login else Route.Providers) }.padding(horizontal = 18.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // the photo opens Profile, where it can be changed
@@ -114,18 +129,19 @@ fun SettingsScreen(nav: Nav, onMenu: () -> Unit) {
                     )
                 }
                 Box(Modifier.clip(Oc.pill).background(c.text).padding(horizontal = 14.dp, vertical = 6.dp)) {
-                    Txt(if (hasGo) "Go" else "Free", size = 14.sp, color = c.bg)
+                    Txt(plan ?: "Free", size = 14.sp, color = c.bg, raw = plan != null && !hasGo)
                 }
-                Spacer(Modifier.width(10.dp)); Ico(Ic.ChevronRight, tint = c.textDim, size = 22.dp)
+                if (!almost) { Spacer(Modifier.width(10.dp)); Ico(Ic.ChevronRight, tint = c.textDim, size = 22.dp) }
             }
-            if (prefs.signedIn.isBlank()) {
-                Column(Modifier.padding(16.dp).fillMaxWidth().clip(Oc.round(22.dp)).border(1.dp, c.border, Oc.round(22.dp)).padding(24.dp)) {
+            if (own.isNotEmpty()) Unit
+            else if (prefs.signedIn.isBlank()) {
+                Column(Modifier.padding(16.dp).fillMaxWidth().riseIn(1).then(card).padding(24.dp)) {
                     Txt("Sign in for more", size = 21.sp)
                     Txt("Free models share a limit per internet connection. Sign in with GitHub or Google for a free allowance of your own.", size = 17.sp, color = c.textDim, modifier = Modifier.padding(top = 8.dp, bottom = 16.dp))
                     Pill("Sign in", { nav.push(Route.Login) })
                 }
-            } else if (!hasGo) {
-                Column(Modifier.padding(16.dp).fillMaxWidth().clip(Oc.round(22.dp)).border(1.dp, c.border, Oc.round(22.dp)).padding(24.dp)) {
+            } else {
+                Column(Modifier.padding(16.dp).fillMaxWidth().riseIn(1).then(card).padding(24.dp)) {
                     Txt("Want more models?", size = 21.sp)
                     Txt("Connect OpenCode Go, Zen or any other provider to unlock stronger models.", size = 17.sp, color = c.textDim, modifier = Modifier.padding(top = 8.dp, bottom = 16.dp))
                     Pill("Connect", { nav.push(Route.Providers) })
@@ -135,28 +151,51 @@ fun SettingsScreen(nav: Nav, onMenu: () -> Unit) {
             // Like in Claude: three short groups, the rest on nested screens. Fonts, sizes, the side menu,
             // winter and the mascot's habits live under Appearance.
             app.ocmobile.ui.components.SectionLabel("Account")
-            SettingsGroup {
+            SettingsGroup(Modifier.riseIn(2)) {
                 SettingsRow("Profile", icon = Ic.User, onClick = { nav.push(Route.Profile) })
                 SettingsRow("Usage", subtitle = "Limits and billing", icon = Ic.Chart, onClick = { nav.push(Route.Usage) })
                 SettingsRow("GitHub", subtitle = if (app.ocmobile.data.GitHub.signedIn) "@" + prefs.githubLogin else "Let OpenCode work with your repos", icon = Ic.GitHub, onClick = { nav.push(Route.GitHub) })
             }
             app.ocmobile.ui.components.SectionLabel("App")
-            SettingsGroup {
-                SettingsRow("Capabilities", subtitle = listOfNotNull("Memory".takeIf { prefs.memoryEnabled }, modelLabel.takeIf { it.isNotBlank() }).joinToString(", "), icon = Ic.Sliders, onClick = { nav.push(Route.Capabilities) })
+            SettingsGroup(Modifier.riseIn(3)) {
+                SettingsRow("Capabilities", subtitle = listOfNotNull(app.ocmobile.data.I18n.t("Memory").takeIf { prefs.memoryEnabled }, modelLabel.takeIf { it.isNotBlank() }).joinToString(", "), icon = Ic.Sliders, onClick = { nav.push(Route.Capabilities) })
                 SettingsRow("Permissions", subtitle = mapOf("ask" to "Ask", "edits" to "Auto-edit", "auto" to "Auto")[prefs.permissionMode], icon = Ic.Shield, onClick = { nav.push(Route.PermissionsCfg) })
                 SettingsRow("Phone tools", subtitle = if (prefs.phoneTools) "OpenCode can act on this phone" else "Off", icon = Ic.Phone, onClick = { nav.push(Route.PhoneTools) })
                 SettingsRow("Connectors", subtitle = "MCP servers", icon = Ic.Puzzle, onClick = { nav.push(Route.Connectors) })
                 SettingsRow("OpenCode", subtitle = serverText, icon = Ic.Terminal, onClick = { nav.push(Route.OcSettings) })
+                SettingsRow("New IP", subtitle = when {
+                    prefs.egressPreset == "off" -> "Off"
+                    eg.ip.isNotBlank() -> listOfNotNull(eg.ip, eg.loc.takeIf { it.isNotBlank() }, mapOf("warp" to "WARP", "proxy" to "Proxy", "tor" to "Tor")[prefs.egressPreset]).joinToString(" · ")
+                    eg.busy || eg.phase == "starting" -> "Working…"
+                    else -> "On"
+                }, icon = Ic.Globe, onClick = { nav.push(Route.Egress) })
+                if (Graph.paths.localSupported && !Graph.devices.isRemote) SettingsRow("Storage", subtitle = "What takes space, and clearing it", icon = Ic.Drive, onClick = { nav.push(Route.Storage) })
+                // the Enter key opens in its own small window: three choices, the current one ticked
+                val enterMode = enterKeyModeFromPref(prefs.enterKeyModeValue)
+                var enterModeOpen by remember { mutableStateOf(false) }
+                val enterModeName = mapOf(EnterKeyMode.Physical to "Send on physical keyboard", EnterKeyMode.Always to "Always send", EnterKeyMode.Never to "Always new line")
+                SettingsRow("Enter key", icon = Ic.ArrowUp, trailing = { Txt(enterModeName.getValue(enterMode), size = 16.sp, color = c.textDim) }, chevron = true, onClick = { enterModeOpen = true })
+                if (enterModeOpen) app.ocmobile.ui.components.PickerFrame("Enter key", { enterModeOpen = false }, skipHalf = false) {
+                    listOf(EnterKeyMode.Physical, EnterKeyMode.Always, EnterKeyMode.Never).forEach { mode ->
+                        app.ocmobile.ui.components.PickRow(enterModeName.getValue(mode), { prefs.enterKeyModeValue = mode.prefValue(); enterModeOpen = false }, selected = mode == enterMode)
+                    }
+                    Txt("Shift+Enter adds a new line with a physical keyboard.", Modifier.padding(horizontal = 24.dp, vertical = 16.dp), size = 14.sp, color = c.textDim, lineHeight = 20.sp)
+                }
                 // the language opens in its own small window: three choices, the current one ticked
                 var lang by remember { mutableStateOf(prefs.language) }
                 var langOpen by remember { mutableStateOf(false) }
-                val langName = mapOf("system" to "System", "en" to "English", "ru" to "Русский", "pt" to "Português (Brasil)", "id" to "Bahasa Indonesia")
+                val langName = mapOf("system" to "System", "en" to "English", "ru" to "Русский", "pt" to "Português (Brasil)", "id" to "Bahasa Indonesia", "zh" to "简体中文") + app.ocmobile.data.I18n.custom
                 SettingsRow("Language", icon = Ic.Globe, trailing = { Txt(langName[lang] ?: "System", size = 16.sp, color = c.textDim) }, chevron = true, onClick = { langOpen = true })
                 if (langOpen) app.ocmobile.ui.components.PickerFrame("Language", { langOpen = false }, skipHalf = false) {
                     langName.forEach { (id, name) ->
                         app.ocmobile.ui.components.PickRow(name, { lang = id; prefs.language = id; app.ocmobile.data.I18n.lang = id; langOpen = false },
                             selected = lang == id, subtitle = if (id == "system") "Follows the phone's language" else null)
                     }
+                    // the agent translates the app in a chat; the language appears here when it's done
+                    if (app.ocmobile.data.LangMaker.available) app.ocmobile.ui.components.PickRow("Didn't find your language? Make it yourself", {
+                        langOpen = false
+                        scope.launch { runCatching { app.ocmobile.data.LangMaker.startChat() }.onSuccess { nav.openChat(it) }.onFailure { Graph.chats.toasts.tryEmit("Couldn't open a chat") } }
+                    }, selected = false, subtitle = "The agent translates the app in a chat")
                     Txt("Language of the app's own words. The agent answers in the language you write to it.", Modifier.padding(horizontal = 24.dp, vertical = 16.dp), size = 14.sp, color = c.textDim, lineHeight = 20.sp)
                 }
                 SettingsRow("Notifications", subtitle = if (prefs.liveNotify) "With progress on the lock screen" else null, icon = Ic.Bell, onClick = { dialog = "notify" })
@@ -164,18 +203,18 @@ fun SettingsScreen(nav: Nav, onMenu: () -> Unit) {
                 SettingsRow("Voice", subtitle = app.ocmobile.data.Speech.label(), icon = Ic.Waveform, onClick = { dialog = "ttsVoice" })
             }
             app.ocmobile.ui.components.SectionLabel("Appearance")
-            SettingsGroup {
+            SettingsGroup(Modifier.riseIn(4)) {
                 ColorModeCards()
                 SettingsRow("Appearance", subtitle = "Interface, fonts, side menu, winter, the cloud", icon = Ic.Palette, onClick = { nav.push(Route.Appearance) })
                 SettingsRow("App icon", subtitle = AppIcons.all.firstOrNull { it.id == AppIcons.current(prefs.appIcon) }?.label, icon = Ic.Image, onClick = { iconSheet = true })
             }
             Spacer(Modifier.height(16.dp))
-            SettingsGroup {
+            SettingsGroup(Modifier.riseIn(5)) {
                 SettingsRow("Report a bug", subtitle = "Opens an issue on GitHub with the details filled in", icon = Ic.Warning, onClick = { dialog = "bug" })
             }
             if (prefs.signedIn.isNotBlank()) {
                 Spacer(Modifier.height(16.dp))
-                SettingsGroup {
+                SettingsGroup(Modifier.riseIn(6)) {
                     SettingsRow("Log out", icon = Ic.External, titleColor = c.danger, onClick = {
                         scope.launch {
                             for (pid in listOf("opencode", "opencode-go", "github-copilot", "google", "groq", "openrouter")) runCatching { Graph.api.removeAuth(pid) }
@@ -189,10 +228,13 @@ fun SettingsScreen(nav: Nav, onMenu: () -> Unit) {
             // as after a fresh install: settings, chats on this phone, memory, keys and the environment all go,
             // and the welcome comes again
             Spacer(Modifier.height(16.dp))
-            SettingsGroup {
+            SettingsGroup(Modifier.riseIn(7)) {
                 SettingsRow("Full reset", subtitle = "Erases everything and starts over, as after installing", icon = Ic.Trash, titleColor = c.danger, onClick = { dialog = "wipe" })
             }
         }
+    }
+
+    if (almost) SettingsSearchBar(nav, Modifier.align(Alignment.BottomCenter))
     }
 
     if (dialog == "wipe") OcDialog("Erase everything?", { dialog = null }, confirmText = "Erase", danger = true, onConfirm = {
@@ -202,7 +244,10 @@ fun SettingsScreen(nav: Nav, onMenu: () -> Unit) {
         Txt("Settings, chats kept on this phone, memory, keys and the OpenCode environment are deleted. The app closes and opens like the first time. This can't be undone.", size = 15.sp, color = c.textDim, lineHeight = 21.sp)
     }
 
-    if (dialog == "bug") BugDialog { dialog = null }
+    if (dialog == "bug") BugDialog(onChat = if (app.ocmobile.data.BugReport.chatAvailable) ({
+        dialog = null
+        scope.launch { runCatching { app.ocmobile.data.BugReport.startChat() }.onSuccess { nav.openChat(it) }.onFailure { Graph.chats.toasts.tryEmit("Couldn't open a chat") } }
+    }) else null) { dialog = null }
     if (dialog == "ttsVoice") VoicePickerDialog(onLanguage = { dialog = "voice" }) { dialog = null }
     when (dialog) {
         "voice" -> ChoiceDialog("Speech language", app.ocmobile.data.Speech.languages.map { Triple(it.first, it.second, null) }, prefs.speechLang, { prefs.speechLang = it }) { dialog = "ttsVoice" }
@@ -219,7 +264,7 @@ fun SettingsScreen(nav: Nav, onMenu: () -> Unit) {
                 }
                 Spacer(Modifier.height(14.dp))
                 app.ocmobile.ui.components.SmallButton("System settings", {
-                    ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    ctx.openIn(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
                 })
             }
         }
@@ -244,11 +289,12 @@ fun CapabilitiesScreen(nav: Nav) {
             Spacer(Modifier.height(16.dp))
             SettingsGroup {
                 SettingsRow("Memory", subtitle = if (prefs.memoryEnabled) "${app.ocmobile.data.Memory.shelves().size} shelves" else "Off", icon = Ic.Scroll, onClick = { nav.push(Route.Memory) })
-                SettingsRow("Custom instructions", subtitle = if (prefs.customInstructions.isBlank()) "Off" else "On", icon = Ic.Edit, onClick = { nav.push(Route.Instructions) })
+                SettingsRow("Custom instructions", subtitle = app.ocmobile.data.Instructions.active()?.name ?: app.ocmobile.data.I18n.t("Off"), icon = Ic.Edit, onClick = { nav.push(Route.Instructions) })
                 SettingsRow("Agents", subtitle = prefs.agent.replaceFirstChar { it.uppercase() }, icon = Ic.Bot, onClick = { nav.push(Route.Agents) })
-                SettingsRow("Team", subtitle = when (prefs.teamMode) { "manual" -> "Your team · ${app.ocmobile.data.Team.members.size} helpers"; "auto" -> "Automatic · up to ${app.ocmobile.data.Team.max} helpers"; else -> "Off" }, icon = Ic.Users, onClick = { nav.push(Route.Team) })
-                SettingsRow("Mega search", subtitle = if (prefs.megaEnabled) "Beta · in the model menu" else "Beta · off", icon = Ic.Globe, onClick = { nav.push(Route.MegaSettings) })
-                SettingsRow("Skills", subtitle = "${app.ocmobile.data.Skills.local().size} skills · type / in a chat", icon = Ic.Scroll, onClick = { nav.push(Route.Skills) })
+                SettingsRow("Team", subtitle = when (prefs.teamMode) { "manual" -> "Your team, ${app.ocmobile.data.Team.members.size} helpers"; "auto" -> "Automatic, up to ${app.ocmobile.data.Team.max} helpers"; else -> "Off" }, icon = Ic.Users, onClick = { nav.push(Route.Team) })
+                SettingsRow("Mega search", subtitle = if (prefs.megaEnabled) "Beta, in the model menu" else "Beta, off", icon = Ic.Globe, onClick = { nav.push(Route.MegaSettings) })
+                SettingsRow("Skills", subtitle = "${app.ocmobile.data.Skills.local().size} skills, type / in a chat", icon = Ic.Scroll, onClick = { nav.push(Route.Skills) })
+                SettingsRow("Widgets", subtitle = "The agent makes them for your home screen", icon = Ic.Sections, onClick = { nav.push(Route.Widgets) })
             }
             // cl0udly: the empty space under the list gets a small cloud with a hint
             if (Oc.look.id == "cloud") Column(Modifier.fillMaxWidth().padding(top = 72.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -262,28 +308,146 @@ fun CapabilitiesScreen(nav: Nav) {
 }
 
 /**
- * Custom instructions, like "personal preferences" in Claude: the user's own words that go to the model with
- * every message (how to answer, what to keep in mind). Saved as they type; empty means off.
+ * Custom instructions, like "personal preferences" in Claude, in named sets: the user's own words that go to the
+ * model with every message. One set is active; a switch turns them all off. What a set says is the user's choice
+ * and responsibility, and the screen says so; the model and its provider still decide what they answer.
  */
 @Composable
 fun InstructionsScreen(nav: Nav) {
     val c = Oc.c
     val prefs = Graph.prefs
-    var text by remember { mutableStateOf(prefs.customInstructions) }
-    Column(Modifier.fillMaxSize().screenBackdrop("InstructionsScreen").imePadding()) {
-        TopBar("Custom instructions", left = { IconBtn(Ic.Back, { nav.pop() }) }, serif = true)
-        Column(Modifier.weight(1f).verticalScroll(androidx.compose.foundation.rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 32.dp)) {
-            Txt("Sent to the model with every message, in every chat. Say how to answer and what to keep in mind.", size = 15.sp, color = c.textDim, lineHeight = 21.sp)
-            Spacer(Modifier.height(16.dp))
-            app.ocmobile.ui.components.OcTextField(
-                text, { text = it; prefs.customInstructions = it },
-                placeholder = "For example: answer briefly, in Russian, explain code step by step", singleLine = false, minLines = 8,
-            )
-            if (text.isNotBlank()) {
-                Spacer(Modifier.height(12.dp))
-                Txt("Clear", Modifier.clip(Oc.pill).tap { text = ""; prefs.customInstructions = "" }.padding(vertical = 6.dp), size = 14.sp, color = c.textDim)
+    val I = app.ocmobile.data.Instructions
+    var sets by remember { mutableStateOf(I.sets()) }
+    var active by remember { mutableStateOf(prefs.activeInstructions) }
+    var on by remember { mutableStateOf(prefs.instructionsOn) }
+    var instead by remember { mutableStateOf(prefs.instructionsReplacePersona) }
+    var deleting by remember { mutableStateOf<String?>(null) }
+    // the open set's text lives here so a file or the clipboard can be added to what is on screen
+    var editText by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    fun reload() { sets = I.sets(); active = prefs.activeInstructions }
+    fun pick(id: String) { prefs.activeInstructions = id; active = id; editText = null }
+    fun setText(id: String, t: String) { I.upsert((I.sets().firstOrNull { it.id == id } ?: return).copy(text = t)); editText = id to t; sets = I.sets() }
+    // .md, .txt or any text file: a new set named after the file, or (adding) the file's text under the open set's
+    var adding by remember { mutableStateOf(false) }
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        uris.forEach { uri ->
+            val text = runCatching { ctx.contentResolver.openInputStream(uri)?.use { String(it.readBytes().take(400_000).toByteArray(), Charsets.UTF_8) } }.getOrNull() ?: return@forEach
+            val name = app.ocmobile.data.Attachments.describe(ctx, uri).name.substringBeforeLast('.').ifBlank { app.ocmobile.data.I18n.t("Set") }
+            if (adding && active.isNotEmpty()) {
+                val cur = I.sets().firstOrNull { it.id == active }?.text.orEmpty()
+                setText(active, if (cur.isBlank()) text.trim() else cur.trimEnd() + "\n\n" + text.trim())
+            } else {
+                val n = app.ocmobile.data.Instructions.Set(I.newId(), name, text.trim())
+                I.upsert(n); pick(n.id)
             }
         }
+        reload()
+    }
+    Column(Modifier.fillMaxSize().screenBackdrop("InstructionsScreen").imePadding()) {
+        TopBar("Custom instructions", left = { IconBtn(Ic.Back, { nav.pop() }) }, serif = true)
+        Column(Modifier.weight(1f).verticalScroll(androidx.compose.foundation.rememberScrollState()).navigationBarsPadding().padding(bottom = 32.dp)) {
+            SettingsGroup {
+                SettingsRow("Use custom instructions", subtitle = "Sent to the model with every message, in every chat", icon = Ic.Edit, trailing = { OcSwitch(on) { on = it; prefs.instructionsOn = it } })
+                SettingsRow("Instead of cl0udly's character", subtitle = "Only your set goes to the model, without the cloud's own personality", icon = Ic.Cloud, trailing = { OcSwitch(instead) { instead = it; prefs.instructionsReplacePersona = it } })
+            }
+            Txt(
+                "You decide what goes here and you are responsible for it. The model and its provider still decide what they answer.",
+                Modifier.padding(horizontal = 20.dp, vertical = 12.dp), size = 13.sp, color = c.textDim, lineHeight = 19.sp,
+            )
+            SectionLabel("Sets")
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                sets.forEach { s ->
+                    val sel = s.id == active
+                    val shape = Oc.round(18.dp)
+                    Column(
+                        Modifier.fillMaxWidth().clip(shape).background(c.surface).border(1.dp, if (sel) c.text.copy(alpha = 0.5f) else c.border, shape)
+                            .then(if (sel) Modifier else Modifier.tap(scale = 0.99f) { pick(s.id) }).padding(14.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioDot(sel)
+                            Spacer(Modifier.width(12.dp))
+                            if (sel) {
+                                var name by remember(s.id) { mutableStateOf(s.name) }
+                                androidx.compose.foundation.text.BasicTextField(
+                                    name, { name = it; I.upsert(s.copy(name = it, text = I.sets().firstOrNull { x -> x.id == s.id }?.text ?: s.text)) },
+                                    Modifier.weight(1f), singleLine = true,
+                                    textStyle = androidx.compose.ui.text.TextStyle(color = c.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, fontFamily = Oc.body),
+                                    cursorBrush = androidx.compose.ui.graphics.SolidColor(c.text),
+                                )
+                                Txt("Delete", Modifier.clip(Oc.pill).tap { deleting = s.id }.padding(horizontal = 8.dp, vertical = 4.dp), size = 14.sp, color = c.textDim)
+                            } else Column(Modifier.weight(1f)) {
+                                Txt(s.name, size = 16.sp, weight = FontWeight.Medium, maxLines = 1, raw = true)
+                                Txt(s.text.ifBlank { "Empty" }, size = 13.sp, color = c.textDim, maxLines = 2, raw = s.text.isNotBlank())
+                            }
+                        }
+                        if (sel) {
+                            Spacer(Modifier.height(12.dp))
+                            val text = editText?.takeIf { it.first == s.id }?.second ?: s.text
+                            app.ocmobile.ui.components.OcTextField(
+                                text, { setText(s.id, it) },
+                                placeholder = "Paste a prompt or write your own. For example: answer briefly, in Russian, explain code step by step", singleLine = false, minLines = 8,
+                            )
+                            // how big it is: every message carries it, so a long set costs tokens each time
+                            Txt(
+                                "${text.length} " + app.ocmobile.data.I18n.t("characters") + ", ~${(text.length + 3) / 4} " + app.ocmobile.data.I18n.t("tokens with every message"),
+                                Modifier.padding(top = 6.dp, start = 4.dp), size = 12.sp, color = c.textDim, raw = true,
+                            )
+                            Row(Modifier.padding(top = 8.dp).horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                app.ocmobile.ui.components.SmallButton("Paste", {
+                                    val t = clip.getText()?.text.orEmpty()
+                                    if (t.isNotBlank()) setText(s.id, if (text.isBlank()) t.trim() else text.trimEnd() + "\n\n" + t.trim())
+                                })
+                                app.ocmobile.ui.components.SmallButton("Add from file", { adding = true; picker.launch(arrayOf("text/*", "application/octet-stream")) })
+                                app.ocmobile.ui.components.SmallButton("Copy set", {
+                                    val n = s.copy(id = I.newId(), name = s.name + " 2", text = text)
+                                    I.upsert(n); pick(n.id); reload()
+                                })
+                                app.ocmobile.ui.components.SmallButton("Share as .md", {
+                                    runCatching {
+                                        val f = java.io.File(ctx.cacheDir, "view/instructions").apply { mkdirs() }.let { java.io.File(it, s.name.replace(Regex("[/\\\\:*?\"<>|]"), "_").ifBlank { "instructions" } + ".md") }
+                                        f.writeText(text)
+                                        app.ocmobile.ui.components.OutFiles.share(ctx, f)
+                                    }
+                                })
+                            }
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Txt(
+                        "+ New set", Modifier.clip(Oc.pill).tap {
+                            val n = app.ocmobile.data.Instructions.Set(I.newId(), app.ocmobile.data.I18n.t("Set") + " ${sets.size + 1}", "")
+                            I.upsert(n); pick(n.id); reload()
+                        }.padding(vertical = 8.dp, horizontal = 4.dp),
+                        size = 15.sp, color = c.link, weight = FontWeight.Medium,
+                    )
+                    // a prompt saved as a file (.md, .txt): each file becomes a set named after it
+                    Txt(
+                        "Import .md or .txt", Modifier.clip(Oc.pill).tap { adding = false; picker.launch(arrayOf("text/*", "application/octet-stream")) }.padding(vertical = 8.dp, horizontal = 4.dp),
+                        size = 15.sp, color = c.link, weight = FontWeight.Medium,
+                    )
+                }
+                if (sets.isNotEmpty() && active.isNotEmpty()) Txt(
+                    "Use no set", Modifier.clip(Oc.pill).tap { pick("") }.padding(vertical = 4.dp, horizontal = 4.dp), size = 14.sp, color = c.textDim,
+                )
+            }
+        }
+    }
+    deleting?.let { id ->
+        OcDialog("Delete this set?", { deleting = null }, "Delete", { I.remove(id); deleting = null; reload() }, danger = true) {
+            Txt("Its text is gone for good.", size = 16.sp, color = c.textDim)
+        }
+    }
+}
+
+/** A round choice mark: a ring, filled in the middle when chosen. */
+@Composable
+private fun RadioDot(on: Boolean) {
+    val c = Oc.c
+    Box(Modifier.size(20.dp).clip(androidx.compose.foundation.shape.CircleShape).border(1.5.dp, if (on) c.text else c.textDim.copy(alpha = 0.6f), androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) {
+        if (on) Box(Modifier.size(10.dp).clip(androidx.compose.foundation.shape.CircleShape).background(c.text))
     }
 }
 
@@ -298,10 +462,15 @@ fun OcSettingsScreen(nav: Nav) {
             SettingsGroup {
                 SettingsRow("Providers", subtitle = "Sign-ins, API keys, your own server (Ollama, vLLM)", icon = Ic.Key, onClick = { nav.push(Route.Providers) })
                 SettingsRow("Local server", subtitle = when (rt) {
-                    is RuntimeState.Running -> "Running · OpenCode ${(rt as RuntimeState.Running).version}"
+                    is RuntimeState.Running -> "Running, OpenCode ${(rt as RuntimeState.Running).version}"
                     is RuntimeState.Starting -> "Starting…"; is RuntimeState.Crashed -> "Restarting…"; else -> "Stopped"
                 }, icon = Ic.Server, onClick = { nav.push(Route.Server) })
                 SettingsRow("Config (opencode.json)", icon = Ic.Code, onClick = { nav.push(Route.ConfigEditor) })
+                if (Graph.paths.localSupported && !Graph.devices.isRemote) {
+                    SettingsRow("Files", subtitle = "Everything in the local Ubuntu", icon = Ic.Folder, onClick = { nav.push(Route.Files("/root")) })
+                    SettingsRow("Terminal", subtitle = "Run commands in Ubuntu yourself", icon = Ic.Terminal, onClick = { nav.push(Route.Terminal) })
+                    SettingsRow("Storage", subtitle = "What takes space, and clearing it", icon = Ic.Drive, onClick = { nav.push(Route.Storage) })
+                }
                 SettingsRow("Backup & move", subtitle = "Everything in one file", icon = Ic.Archive, onClick = { nav.push(Route.Backup) })
             }
         }
@@ -369,7 +538,7 @@ fun AppearanceScreen(nav: Nav) {
 
 /** What happened: a couple of lines and, optionally, the tail of the server log; then GitHub opens. */
 @Composable
-private fun BugDialog(onDismiss: () -> Unit) {
+private fun BugDialog(onChat: (() -> Unit)?, onDismiss: () -> Unit) {
     val c = Oc.c
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var what by remember { mutableStateOf("") }
@@ -392,6 +561,11 @@ private fun BugDialog(onDismiss: () -> Unit) {
             }
             Spacer(Modifier.height(8.dp))
             Txt("You'll see everything on GitHub before you send it. Needs a GitHub account.", size = 13.sp, color = c.textDim, lineHeight = 18.sp)
+            // the easier way: say it in your own words, the agent asks what's missing and writes the issue
+            if (onChat != null) {
+                Spacer(Modifier.height(14.dp))
+                app.ocmobile.ui.components.SmallButton("Tell the agent in a chat instead", onChat)
+            }
         }
     }
 }
@@ -484,7 +658,7 @@ private fun ColorModeCards() {
 }
 
 /** The app's text size, the chat included: three steps were too few to read from arm's length or fit more in. */
-private val TEXT_SIZES = listOf(
+internal val TEXT_SIZES = listOf(
     Triple("smaller", "Smaller", null), Triple("small", "Small", null), Triple("medium", "Medium", null),
     Triple("large", "Large", null), Triple("larger", "Larger", null), Triple("largest", "Largest", null),
 )

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- a widget landing on the home screen: the cloud drops onto a sheet, then the widget opens out of it -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="match_parent">
+    <ViewFlipper android:id="@+id/widget_flip" android:layout_width="match_parent" android:layout_height="match_parent" android:animateFirstView="true" android:inAnimation="@anim/widget_open" android:outAnimation="@anim/widget_leave">
+        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/widget_sheet" android:layoutAnimation="@anim/widget_drop_all">
+            <ImageView android:layout_width="112dp" android:layout_height="112dp" android:layout_gravity="center" android:src="@drawable/ic_fg_look_cloud" android:importantForAccessibility="no" />
+        </FrameLayout>
+        <ImageView android:id="@+id/widget_a" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:importantForAccessibility="no" />
+    </ViewFlipper>
+    <FrameLayout android:id="@+id/widget_over" android:layout_width="match_parent" android:layout_height="match_parent" />
+</FrameLayout>

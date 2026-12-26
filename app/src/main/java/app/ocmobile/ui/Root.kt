@@ -60,6 +60,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import app.ocmobile.ui.theme.Ic
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -76,6 +77,7 @@ import app.ocmobile.ui.components.Ico
 import app.ocmobile.ui.components.Txt
 import app.ocmobile.ui.screens.CapabilitiesScreen
 import app.ocmobile.ui.screens.OcSettingsScreen
+import app.ocmobile.ui.screens.EgressScreen
 import app.ocmobile.ui.screens.AppearanceScreen
 import app.ocmobile.ui.screens.AboutScreen
 import app.ocmobile.ui.screens.AgentsScreen
@@ -107,9 +109,35 @@ import app.ocmobile.ui.theme.Oc
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/**
+ * The menu glides out in 260 ms and back in 220 ms with a soft stop, as in Claude. Material's own open() and
+ * close() take its fast spring: across the whole width that read as a jump, about two frames.
+ */
+@Suppress("DEPRECATION")
+private suspend fun androidx.compose.material3.DrawerState.slideOpen() =
+    animateTo(DrawerValue.Open, androidx.compose.animation.core.tween(240, easing = Mo.Out))
+@Suppress("DEPRECATION")
+private suspend fun androidx.compose.material3.DrawerState.slideClose() =
+    animateTo(DrawerValue.Closed, androidx.compose.animation.core.tween(190, easing = Mo.Out))
+
 private const val DRAWER_WIDTH = 0.94f
+/** The permanent chat list on a tablet or a phone on its side. */
+private val SIDE_WIDTH = 320.dp
 private const val DRAWER_SHRINK = 0.08f
+/** A screen sliding over another in cl0udly. */
+private const val PUSH_MS = 170
 private const val DRAWER_CORNER = 28f
+
+/**
+ * How far the modal drawer is out, 0..1. On a wide window the side list is permanent and the modal drawer is
+ * disabled: Material can still report a zero offset before its first layout, which would read as fully open and
+ * push the screen away under the side list.
+ */
+internal fun drawerUiProgress(wide: Boolean, isOpen: Boolean, offset: Float, sheetW: Float, pull: Float = 0f): Float {
+    if (wide) return 0f
+    val material = if (sheetW <= 0f || offset.isNaN()) (if (isOpen) 1f else 0f) else (1f + offset / sheetW).coerceIn(0f, 1f)
+    return maxOf(material, pull)
+}
 
 @Composable
 fun OcRoot() {
@@ -139,7 +167,10 @@ fun OcRoot() {
         app.ocmobile.ui.components.IntroHost()
         ToastHost()
         UndoHost()
+        PhoneAskHost()
+        if (Graph.prefs.onboarded) CrashOfferHost()
         ReplyBanner()
+        if (Graph.prefs.onboarded && rt is RuntimeState.Running) app.ocmobile.ui.screens.StorageOffer(remember { app.ocmobile.ui.NavMemory.nav })
     }
 }
 
@@ -196,36 +227,49 @@ private fun Shell(rt: RuntimeState) {
     LaunchedEffect(openReq) {
         openReq?.let { r ->
             when (r) {
-                "route:settings" -> { drawer.close(); nav.root(Route.Settings) }
-                "route:home" -> { drawer.close(); nav.root(Route.Home) }
-                "route:code" -> { drawer.close(); nav.root(Route.Code) }
-                "route:about" -> { drawer.close(); nav.root(Route.Settings); nav.push(Route.About) }
-                "route:memory" -> { drawer.close(); nav.root(Route.Memory) }
-                "route:drawer" -> drawer.open()
+                "route:settings" -> { drawer.slideClose(); nav.root(Route.Settings) }
+                "route:home" -> { drawer.slideClose(); nav.root(Route.Home) }
+                "route:code" -> { drawer.slideClose(); nav.root(Route.Code) }
+                "route:about" -> { drawer.slideClose(); nav.root(Route.Settings); nav.push(Route.About) }
+                "route:server" -> { drawer.slideClose(); nav.root(Route.Settings); nav.push(Route.Server) }
+                "route:memory" -> { drawer.slideClose(); nav.root(Route.Memory) }
+                "route:drawer" -> drawer.slideOpen()
                 "route:onboarding" -> Graph.prefs.onboarded = false
                 "route:onboarded" -> Graph.prefs.onboarded = true
-                "route:github" -> { drawer.close(); nav.root(Route.Settings); nav.push(Route.GitHub) }
-                "route:backup" -> { drawer.close(); nav.root(Route.Settings); nav.push(Route.Backup) }
-                "route:skills" -> { drawer.close(); nav.root(Route.Settings); nav.push(Route.Skills) }
-                "route:phone" -> { drawer.close(); nav.root(Route.Settings); nav.push(Route.PhoneTools) }
+                "route:github" -> { drawer.slideClose(); nav.root(Route.Settings); nav.push(Route.GitHub) }
+                "route:backup" -> { drawer.slideClose(); nav.root(Route.Settings); nav.push(Route.Backup) }
+                "route:skills" -> { drawer.slideClose(); nav.root(Route.Settings); nav.push(Route.Skills) }
+                "route:phone" -> { drawer.slideClose(); nav.root(Route.Settings); nav.push(Route.PhoneTools) }
                 "route:intro" -> app.ocmobile.ui.components.Intro.replay.intValue++
-                else -> if (r.startsWith("route:connect:")) { drawer.close(); nav.push(Route.Connect(r.removePrefix("route:connect:"))) }
-                    else if (r.startsWith("route:console:")) { drawer.close(); nav.push(Route.ConsoleLogin(r.removePrefix("route:console:"))) }
-                    else if (r.startsWith("route:preview:")) { drawer.close(); nav.push(Route.Preview(r.removePrefix("route:preview:"), (nav.current as? Route.Chat)?.id)) }
+                // a screen the agent put into the chat (AppControl): over the chat, so Back returns to it
+                else -> if (r.startsWith("route:place:")) app.ocmobile.ui.screens.spots.firstOrNull { it.title == r.removePrefix("route:place:") }?.let { drawer.slideClose(); nav.push(it.route) }
+                    else if (r.startsWith("route:connect:")) { drawer.slideClose(); nav.push(Route.Connect(r.removePrefix("route:connect:"))) }
+                    else if (r.startsWith("route:console:")) { drawer.slideClose(); nav.push(Route.ConsoleLogin(r.removePrefix("route:console:"))) }
+                    else if (r.startsWith("route:preview:")) { drawer.slideClose(); nav.push(Route.Preview(r.removePrefix("route:preview:"), (nav.current as? Route.Chat)?.id)) }
                     else if (!r.startsWith("route:")) nav.openChat(r)
             }
             Graph.chats.openRequest.value = null
         }
     }
-    val open = { scope.launch { drawer.open() }; Unit }
+    // tablets and phones on their side (issue #27): the chat list stays on the left beside the open chat, the menu
+    // button hides and shows it; on a phone held upright the side menu slides out over the screen as before
+    val cfg = androidx.compose.ui.platform.LocalConfiguration.current
+    val wide = cfg.screenWidthDp >= 840 || (cfg.screenWidthDp >= 600 && cfg.screenWidthDp > cfg.screenHeightDp)
+    var sideOpen by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(true) }
+    val wideNow by androidx.compose.runtime.rememberUpdatedState(wide)
+    val open = remember { { if (wideNow) sideOpen = !sideOpen else scope.launch { drawer.slideOpen() }; Unit } }
+    // turned upright again with the menu out: it doesn't stay hanging over the screen
+    LaunchedEffect(wide) { if (wide && drawer.isOpen) drawer.slideClose() }
 
     // How far the drawer is out, 0..1: the screen behind follows it to the right and shrinks a little.
     var screenW by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    val sheetW = screenW * DRAWER_WIDTH
-    fun drawerProgress(): Float {
-        val off = drawer.currentOffset
-        return if (sheetW <= 0f || off.isNaN()) (if (drawer.isOpen) 1f else 0f) else (1f + off / sheetW).coerceIn(0f, 1f)
-    }
+    // cl0udly: the menu takes the whole screen and pushes the chat out, as in ChatGPT
+    val drawerWidth = if (Oc.almost) 1f else DRAWER_WIDTH
+    val sheetW = screenW * drawerWidth
+    // cl0udly: the menu follows a sideways swipe from anywhere on the screen, as in ChatGPT. Material's own drag
+    // wanted half the screen before it would open the full-width menu; this one opens it after a short pull or a flick
+    val pull = remember { androidx.compose.animation.core.Animatable(0f) }
+    fun drawerProgress(): Float = drawerUiProgress(wide, drawer.isOpen, drawer.currentOffset, sheetW, pull.value)
     // the keyboard goes away as soon as the drawer starts to come out, not after it's open
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -250,30 +294,140 @@ private fun Shell(rt: RuntimeState) {
         if (Graph.prefs.onboarded && !Graph.prefs.loginSeen && Graph.prefs.signedIn.isBlank()) { kotlinx.coroutines.delay(500); nav.push(Route.Login) }
     }
 
-    BackHandler(drawer.isOpen || nav.stack.size > 1 || nav.current != Route.Home) {
-        if (drawer.isOpen) scope.launch { drawer.close() } else nav.pop()
+    // the side menu goes back with the finger too: it slides left by as much as the finger went, the chat comes
+    // out from behind it; let go and it closes from there, turn back and it settles open again
+    val menuBack = remember { androidx.compose.animation.core.Animatable(0f) }
+    androidx.activity.compose.PredictiveBackHandler(drawer.isOpen) { progress ->
+        try {
+            progress.collect { e -> menuBack.snapTo(sheetW * 0.9f * e.progress) }
+            menuBack.animateTo(sheetW, tween(Mo.SMALL, easing = Mo.Out))
+            drawer.snapTo(DrawerValue.Closed)
+            menuBack.snapTo(0f)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            scope.launch { menuBack.animateTo(0f, tween(Mo.SMALL, easing = Mo.Out)) }
+            throw e
+        }
+    }
+    // back follows the finger, as in ChatGPT and Claude: the system's back gesture (Android 14+) reports how far
+    // the finger went, the screen slides right with it and the one underneath shows; let go to go back, or
+    // turn the finger round to stay. Three-button navigation gets the same slide after the tap.
+    val back = remember { androidx.compose.animation.core.Animatable(0f) }
+    // the screen shown underneath, fixed when the gesture starts: after the pop it stays on top of the freshly
+    // built screen for two frames, so the swap never shows a half-built (black) screen
+    var under by remember { mutableStateOf<Route?>(null) }
+    suspend fun finishBack() {
+        back.animateTo(screenW, tween(130, easing = Mo.Out))
+        nav.popAfterSwipe()
+        repeat(3) { androidx.compose.runtime.withFrameNanos { } }
+        back.snapTo(0f); under = null
+    }
+    androidx.activity.compose.PredictiveBackHandler(!drawer.isOpen && (nav.stack.size > 1 || nav.current != Route.Home)) { progress ->
+        try {
+            under = nav.previous ?: Route.Home
+            progress.collect { e -> back.snapTo(screenW * 0.9f * e.progress) }
+            finishBack()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            scope.launch { back.animateTo(0f, tween(Mo.SMALL, easing = Mo.Out)); under = null }
+            throw e
+        }
     }
 
+    androidx.compose.foundation.layout.Row(Modifier.fillMaxSize()) {
+    // the permanent list: the same side menu, standing beside the screen; picking a chat leaves it where it is
+    androidx.compose.animation.AnimatedVisibility(
+        wide && sideOpen,
+        enter = androidx.compose.animation.expandHorizontally(tween(Mo.MEDIUM, easing = Mo.Out)) + fadeIn(tween(Mo.SMALL, easing = Mo.Out)),
+        exit = androidx.compose.animation.shrinkHorizontally(tween(Mo.MEDIUM, easing = Mo.Out)) + fadeOut(tween(Mo.TAP, easing = Mo.Out)),
+    ) {
+        Row(Modifier.fillMaxHeight()) {
+            Box(Modifier.width(SIDE_WIDTH).fillMaxHeight().background(c.bg)) { DrawerContent(nav, shown = true) { } }
+            Box(Modifier.width(1.dp).fillMaxHeight().background(c.border))
+        }
+    }
+    // the same place in the tree in both layouts, so turning the tablet keeps the open chat and everything in it
+    Box(Modifier.weight(1f).fillMaxHeight()) {
     ModalNavigationDrawer(
         drawerState = drawer,
+        // the full-screen menu pushes the chat away, nothing is left under it to dim
+        scrimColor = if (Oc.almost) androidx.compose.ui.graphics.Color.Transparent else androidx.compose.material3.DrawerDefaults.scrimColor,
         // the swipe opens the drawer only on the home screen and in a chat (elsewhere it would fight with
         // scrolling, pages and back); while a finger is on the mascot it doesn't either: it's being petted and pulled
-        gesturesEnabled = drawer.isOpen || (drawerSwipe(nav.current) && !app.ocmobile.ui.components.MascotGrab.held),
+        gesturesEnabled = !wide && (drawer.isOpen || (!Oc.almost && drawerSwipe(nav.current) && !app.ocmobile.ui.components.MascotGrab.held)),
         drawerContent = {
-            ModalDrawerSheet(drawerContainerColor = c.bg, drawerShape = RectangleShape, windowInsets = WindowInsets(0), modifier = Modifier.fillMaxWidth(DRAWER_WIDTH)) {
-                DrawerContent(nav, shown = drawer.targetValue == DrawerValue.Open) { scope.launch { drawer.close() } }
+            if (!wide) ModalDrawerSheet(drawerContainerColor = c.bg, drawerShape = RectangleShape, windowInsets = WindowInsets(0), modifier = Modifier.fillMaxWidth(drawerWidth).then(
+                if (!Oc.almost) Modifier.graphicsLayer { translationX = -menuBack.value }
+                else Modifier.graphicsLayer {
+                    // cl0udly, measured from ChatGPT's recording: the menu doesn't slide over, it comes up in place,
+                    // from 24 dp to the left, out of a blur into focus; the back gesture takes it the same way out
+                    // closed, it stays where Material put it, off the screen: shifted back in, the invisible menu
+                    // lay over the screen and took its taps (the menu button opened a chat from it)
+                    val p = drawerProgress()
+                    val q = p * (1f - menuBack.value / sheetW.coerceAtLeast(1f))
+                    // brought back over Material's own offset, so it also stands in place while pulled by hand
+                    val off = drawer.currentOffset.takeIf { !it.isNaN() } ?: if (drawer.isOpen) 0f else -sheetW
+                    if (p > 0f) translationX = -off - 24.dp.toPx() * (1f - q)
+                    alpha = q
+                    if (android.os.Build.VERSION.SDK_INT >= 31 && q < 0.999f) {
+                        val r = 18.dp.toPx() * (1f - q)
+                        if (r > 0.5f) renderEffect = androidx.compose.ui.graphics.BlurEffect(r, r)
+                    }
+                },
+            )) {
+                // its lines come in as soon as it starts to come out: pulled by hand, the target stays "closed" until
+                // the finger lets go, and the menu used to slide out empty
+                val out by androidx.compose.runtime.remember { androidx.compose.runtime.derivedStateOf { drawer.targetValue == DrawerValue.Open || drawerProgress() > 0.02f } }
+                DrawerContent(nav, shown = out) { scope.launch { drawer.slideClose() } }
             }
         },
     ) {
+        val shrink = !Oc.almost
+        val pullable = Oc.almost && !wide && !drawer.isOpen && drawerSwipe(nav.current)
         Box(
-            Modifier.fillMaxSize().onSizeChanged { screenW = it.width.toFloat() }.graphicsLayer {
+            Modifier.fillMaxSize().onSizeChanged { screenW = it.width.toFloat() }.then(
+                if (!pullable) Modifier else Modifier.pointerInput(nav.current) {
+                    val vt = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                    // 60% of the width brings it all the way; let go past a fifth, or flick, and it opens
+                    val span = { (screenW * 0.6f).coerceAtLeast(1f) }
+                    detectHorizontalDragGestures(
+                        onDragStart = { vt.resetTracking() },
+                        onDragEnd = {
+                            val v = vt.calculateVelocity().x
+                            scope.launch {
+                                if (pull.value > 0.2f || v > 350.dp.toPx()) {
+                                    pull.animateTo(1f, tween(Mo.SMALL, easing = Mo.Out))
+                                    drawer.snapTo(DrawerValue.Open)
+                                } else pull.animateTo(0f, tween(Mo.SMALL, easing = Mo.Out))
+                                pull.snapTo(0f)
+                            }
+                        },
+                        onDragCancel = { scope.launch { pull.animateTo(0f, tween(Mo.SMALL, easing = Mo.Out)) } },
+                    ) { change, dx ->
+                        if (app.ocmobile.ui.components.MascotGrab.held) return@detectHorizontalDragGestures
+                        // only a pull to the right starts it; back to the left takes it in again
+                        if (pull.value == 0f && dx < 0f) return@detectHorizontalDragGestures
+                        change.consume()
+                        vt.addPosition(change.uptimeMillis, change.position)
+                        scope.launch { pull.snapTo((pull.value + dx / span()).coerceIn(0f, 1f)) }
+                    }
+                },
+            ).graphicsLayer {
                 val p = drawerProgress()
-                if (p > 0f) {
+                if (p > 0f && !shrink) {
+                    // cl0udly, as ChatGPT: the screen stays where it is and goes out of focus and dark under the menu
+                    val q = p * (1f - menuBack.value / sheetW.coerceAtLeast(1f))
+                    alpha = 1f - q
+                    if (android.os.Build.VERSION.SDK_INT >= 31) {
+                        val r = 22.dp.toPx() * q
+                        if (r > 0.5f) renderEffect = androidx.compose.ui.graphics.BlurEffect(r, r)
+                    }
+                } else if (p > 0f) {
                     // pushed right next to the drawer, shrunk from the left edge, with rounded corners
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
-                    translationX = sheetW * p
-                    scaleX = 1f - DRAWER_SHRINK * p; scaleY = scaleX
-                    shape = RoundedCornerShape((DRAWER_CORNER * p).dp)
+                    translationX = sheetW * p - menuBack.value
+                    if (shrink) {
+                        scaleX = 1f - DRAWER_SHRINK * p; scaleY = scaleX
+                        shape = RoundedCornerShape((DRAWER_CORNER * p).dp)
+                    }
                     clip = true
                 }
             },
@@ -290,8 +444,7 @@ private fun Shell(rt: RuntimeState) {
           androidx.compose.runtime.CompositionLocalProvider(app.ocmobile.ui.components.LocalFloatBar provides if (floatTabs) app.ocmobile.ui.components.FLOAT_TABS else 0.dp) {
               // back by swiping from the left edge (targetSdk 28 has no system predictive back). Only on screens
               // with a back arrow: on home and in chats a swipe from the edge opens the drawer.
-              val back = remember { androidx.compose.animation.core.Animatable(0f) }
-              val prev = nav.previous
+              val prev = under ?: nav.previous ?: Route.Home.takeIf { nav.current != Route.Home }
               val swipeable = nav.stack.size > 1 && nav.current !is Route.Chat && !drawer.isOpen
               if (back.value > 0f && prev != null) {
                   val k = (back.value / screenW.coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -299,7 +452,7 @@ private fun Shell(rt: RuntimeState) {
                       Modifier.fillMaxSize()
                           .graphicsLayer { translationX = -screenW * 0.25f * (1f - k) }
                           .drawWithContent { drawContent(); drawRect(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.22f * (1f - k))) },
-                  ) { ScreenFrame { RouteContent(prev, nav, open) } }
+                  ) { ScreenFrame(prev, settled = true) { RouteContent(prev, nav, open) } }
               }
               val almost = app.ocmobile.ui.theme.Oc.almost
               val rise = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.roundToPx() }
@@ -312,6 +465,13 @@ private fun Shell(rt: RuntimeState) {
                           nav.direction == 2 -> fadeIn(tween(Mo.SMALL, easing = Mo.Out)) togetherWith fadeOut(tween(Mo.SMALL, easing = Mo.Out))
                           // fast: the screen slides in within ~200 ms with a sharp start and a soft stop;
                           // the one underneath moves a quarter of the way (parallax) and dims
+                          // cl0udly: the whole new screen slides over from the right edge and goes back the same way, so a
+                          // tap and the back gesture (which drags the screen by the finger) look like one motion
+                          // 170 ms, as measured in ChatGPT (its pushes take 130 to 170)
+                          almost && nav.direction > 0 -> slideInHorizontally(tween(PUSH_MS, easing = Mo.Out)) { it } togetherWith
+                              slideOutHorizontally(tween(PUSH_MS, easing = Mo.Out)) { -it / 4 }
+                          almost && nav.direction < 0 -> slideInHorizontally(tween(PUSH_MS, easing = Mo.Out)) { -it / 4 } togetherWith
+                              slideOutHorizontally(tween(PUSH_MS, easing = Mo.Out)) { it }
                           nav.direction > 0 -> (slideInHorizontally(tween(Mo.MEDIUM, easing = Mo.Out)) { it / 5 } + fadeIn(tween(Mo.SMALL, easing = Mo.Out))) togetherWith
                               (slideOutHorizontally(tween(Mo.MEDIUM, easing = Mo.Out)) { -it / 4 } + fadeOut(tween(Mo.SMALL, 50, Mo.Out)))
                           nav.direction < 0 -> (slideInHorizontally(tween(Mo.MEDIUM, easing = Mo.Out)) { -it / 4 } + fadeIn(tween(Mo.SMALL, easing = Mo.Out))) togetherWith
@@ -329,7 +489,7 @@ private fun Shell(rt: RuntimeState) {
                   label = "nav",
               ) { r ->
                   // the screen underneath shifts a quarter and dims a little, like a stack of cards
-                  val dim by transition.animateFloat({ tween(Mo.MEDIUM, easing = Mo.Out) }, label = "dim") { st ->
+                  val dim by transition.animateFloat({ tween(if (almost) PUSH_MS else Mo.MEDIUM, easing = Mo.Out) }, label = "dim") { st ->
                       when {
                           st == androidx.compose.animation.EnterExitState.PostExit && nav.direction == 1 -> 0.22f
                           st == androidx.compose.animation.EnterExitState.PreEnter && nav.direction == -1 -> 0.22f
@@ -337,7 +497,9 @@ private fun Shell(rt: RuntimeState) {
                       }
                   }
                   Box(Modifier.fillMaxSize().drawWithContent { drawContent(); if (dim > 0f) drawRect(androidx.compose.ui.graphics.Color.Black.copy(alpha = if (almost) dim * 0.4f else dim)) }) {
-                      ScreenFrame { RouteContent(r, nav, open) }
+                      // back (a tap or the gesture) returns to a screen that was already there: no rising in
+                      val settled = remember { nav.direction < 0 || nav.direction == 3 }
+                      ScreenFrame(r, settled) { RouteContent(r, nav, open) }
                   }
               }
               if (swipeable) Box(
@@ -348,11 +510,7 @@ private fun Shell(rt: RuntimeState) {
                           onDragEnd = {
                               val v = vt.calculateVelocity().x
                               scope.launch {
-                                  if (back.value > screenW * 0.35f || v > 1200f) {
-                                      back.animateTo(screenW, tween(Mo.SMALL, easing = Mo.Out))
-                                      nav.popAfterSwipe()
-                                      back.snapTo(0f)
-                                  } else back.animateTo(0f, androidx.compose.animation.core.spring(1f, androidx.compose.animation.core.Spring.StiffnessMedium))
+                                  if (back.value > screenW * 0.35f || v > 1200f) { under = prev; finishBack() } else back.animateTo(0f, androidx.compose.animation.core.spring(1f, androidx.compose.animation.core.Spring.StiffnessMedium))
                               }
                           },
                           onDragCancel = { scope.launch { back.animateTo(0f, tween(Mo.SMALL, easing = Mo.Out)) } },
@@ -380,6 +538,8 @@ private fun Shell(rt: RuntimeState) {
           }
         }
     }
+    }
+    }
     ConnectPrompt(nav)
     app.ocmobile.ui.components.HelperHost()
     app.ocmobile.ui.components.FileViewerHost()
@@ -390,9 +550,23 @@ private fun Shell(rt: RuntimeState) {
 private fun drawerSwipe(r: Route) = r == Route.Home || r == Route.NewCode || r is Route.Chat
 
 @Composable
-private fun ScreenFrame(content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxSize().background(Oc.c.bg), contentAlignment = Alignment.TopCenter) {
-        Box(Modifier.widthIn(max = 720.dp).fillMaxSize()) { content() }
+private fun ScreenFrame(key: Route, settled: Boolean = false, content: @Composable () -> Unit) {
+    // kept per screen like its scroll: coming back to a scrolled list with the big title open again cut the list
+    val tc = remember { app.ocmobile.ui.components.TitleCollapse().also { it.px = app.ocmobile.ui.components.TitleCollapse.kept[key.toString()] ?: 0f } }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            // a screen that left the stack opens fresh next time, title and all
+            if (key in NavMemory.nav.stack) app.ocmobile.ui.components.TitleCollapse.kept[key.toString()] = tc.px
+            else app.ocmobile.ui.components.TitleCollapse.kept.remove(key.toString())
+        }
+    }
+    Box(Modifier.fillMaxSize().background(Oc.c.bg).nestedScroll(tc.conn), contentAlignment = Alignment.TopCenter) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            app.ocmobile.ui.components.LocalTitleCollapse provides tc,
+            app.ocmobile.ui.components.LocalSettled provides settled,
+        ) {
+            Box(Modifier.widthIn(max = 720.dp).fillMaxSize()) { content() }
+        }
     }
 }
 
@@ -422,6 +596,7 @@ private fun RouteContent(r: Route, nav: Nav, open: () -> Unit) {
         Route.Connectors -> ConnectorsScreen(nav)
         Route.Agents -> AgentsScreen(nav)
         Route.Skills -> SkillsScreen(nav)
+        Route.Widgets -> app.ocmobile.ui.screens.WidgetsScreen(nav)
         is Route.SkillEdit -> app.ocmobile.ui.screens.SkillEditScreen(r.name, nav)
         Route.Server -> ServerScreen(nav)
         Route.ConfigEditor -> ConfigEditorScreen(nav)
@@ -429,6 +604,10 @@ private fun RouteContent(r: Route, nav: Nav, open: () -> Unit) {
         Route.Capabilities -> CapabilitiesScreen(nav)
         Route.Instructions -> app.ocmobile.ui.screens.InstructionsScreen(nav)
         Route.OcSettings -> OcSettingsScreen(nav)
+        Route.Storage -> app.ocmobile.ui.screens.StorageScreen(nav)
+        Route.Terminal -> app.ocmobile.ui.screens.TerminalScreen(nav)
+        Route.Egress -> EgressScreen(nav)
+        is Route.Files -> app.ocmobile.ui.screens.FilesScreen(r.path, nav)
         Route.Appearance -> AppearanceScreen(nav)
         Route.SideMenu -> app.ocmobile.ui.screens.SideMenuScreen(nav)
         Route.PhoneTools -> app.ocmobile.ui.screens.PhoneToolsScreen(nav)
@@ -489,8 +668,22 @@ private fun ServerBanner(rt: RuntimeState) {
     // the event stream dropped while the server runs: say so only if it doesn't come back at once
     var lost by remember { mutableStateOf(false) }
     LaunchedEffect(connected, rt) { lost = false; if (!connected && rt is RuntimeState.Running) { delay(2500); lost = true } }
+    // while it's lost, which side is it (issue #26): the server answers and only the stream of updates dropped,
+    // or the server itself is silent (often Android pausing it with the screen off)
+    val serverSilent by androidx.compose.runtime.produceState(false, lost) {
+        value = false
+        while (lost && remoteId.isEmpty()) {
+            value = runCatching { kotlinx.coroutines.withTimeout(4000) { Graph.api.healthVersion() } }.getOrNull() == null
+            delay(4000)
+        }
+    }
     // For a remote device the local server's state doesn't matter; what matters is whether we can reach it.
-    val show = !online || (if (remoteId.isNotEmpty()) !connected else rt is RuntimeState.Starting || rt is RuntimeState.Crashed || rt is RuntimeState.Stopped || lost)
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val phantom = rt is RuntimeState.Crashed && Graph.runtime.recentCrashes >= 2 && Graph.runtime.androidKillsChildren()
+    // a normal start is over in a moment and nothing waits for it: the banner is for a long one
+    var long by remember { mutableStateOf(false) }
+    LaunchedEffect(rt is RuntimeState.Starting) { long = false; if (rt is RuntimeState.Starting) { delay(4_000); long = true } }
+    val show = !online || (if (remoteId.isNotEmpty()) !connected else rt is RuntimeState.Starting && long || rt is RuntimeState.Crashed || rt is RuntimeState.Stopped || lost)
     Box(Modifier.fillMaxSize().statusBarsPadding().padding(top = 60.dp), contentAlignment = Alignment.TopCenter) {
         // drops in from under the top bar and goes back up there
         AnimatedVisibility(
@@ -502,16 +695,26 @@ private fun ServerBanner(rt: RuntimeState) {
             Row(
                 Modifier.padding(horizontal = 16.dp).clip(Oc.pill).background(c.surfaceHigh).border(1.dp, c.border, Oc.pill).animateContentSize(tween(Mo.SMALL, easing = Mo.Out))
                     .clickable(enabled = remoteId.isEmpty() && rt !is RuntimeState.Starting) {
-                        if (Graph.paths.localSupported) Graph.runtime.startServer() else Graph.chats.openRequest.value = "route:code"
+                        when {
+                            !Graph.paths.localSupported -> Graph.chats.openRequest.value = "route:code"
+                            // a silent server: its log and the background settings are on the Server screen
+                            lost && serverSilent -> Graph.chats.openRequest.value = "route:server"
+                            // Android keeps killing proot: the fix is one switch in Developer options
+                            rt is RuntimeState.Crashed && phantom -> runCatching {
+                                ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }.onFailure { Graph.chats.openRequest.value = "route:server" }
+                            else -> Graph.runtime.startServer()
+                        }
                     }.padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (!online) { if (cloud) app.ocmobile.ui.components.MiniCloudIcon(22.dp, app.ocmobile.ui.components.MiniMood.Rain) else Ico(app.ocmobile.ui.theme.Ic.Globe, tint = c.textDim, size = 16.dp); Spacer(Modifier.width(10.dp)); Txt("No internet. Replies go on when it's back.", size = 14.sp, color = c.textDim) }
                 else if (remoteId.isNotEmpty()) { Spinner(16.dp, stroke = 2.dp); Spacer(Modifier.width(10.dp)); Txt("Reconnecting to ${Graph.devices.active()?.name ?: "the computer"}…", size = 14.sp, color = c.textDim) }
-                else if (lost && rt is RuntimeState.Running) { Spinner(16.dp, stroke = 2.dp); Spacer(Modifier.width(10.dp)); Txt("Reconnecting…", size = 14.sp, color = c.textDim) }
+                else if (lost && rt is RuntimeState.Running && serverSilent) { Spinner(16.dp, stroke = 2.dp); Spacer(Modifier.width(10.dp)); Txt("The local server isn't answering. Tap for its log", size = 14.sp, color = c.textDim) }
+                else if (lost && rt is RuntimeState.Running) { Spinner(16.dp, stroke = 2.dp); Spacer(Modifier.width(10.dp)); Txt("Server works, updates reconnecting…", size = 14.sp, color = c.textDim) }
                 else when (rt) {
                     is RuntimeState.Starting -> { Spinner(16.dp, stroke = 2.dp); Spacer(Modifier.width(10.dp)); Txt("Starting local server…", size = 14.sp) }
-                    is RuntimeState.Crashed -> { if (cloud) { app.ocmobile.ui.components.MiniCloudIcon(22.dp, app.ocmobile.ui.components.MiniMood.Rain); Spacer(Modifier.width(10.dp)) }; Txt("Server crashed. Tap to restart", size = 14.sp, color = c.danger) }
+                    is RuntimeState.Crashed -> { if (cloud) { app.ocmobile.ui.components.MiniCloudIcon(22.dp, app.ocmobile.ui.components.MiniMood.Rain); Spacer(Modifier.width(10.dp)) }; Txt(if (phantom) "Android keeps stopping the server. Tap and turn on “Disable child process restrictions”" else "Server crashed. Tap to restart", size = 14.sp, color = c.danger) }
                     else -> if (!Graph.paths.localSupported) Txt("This phone can't run OpenCode. Tap to connect a computer", size = 14.sp, color = c.textDim)
                         else { if (cloud) { app.ocmobile.ui.components.MiniCloudIcon(22.dp, app.ocmobile.ui.components.MiniMood.Sleep); Spacer(Modifier.width(10.dp)) }; Txt("Server stopped. Tap to start", size = 14.sp, color = c.textDim) }
                 }
@@ -520,7 +723,42 @@ private fun ServerBanner(rt: RuntimeState) {
     }
 }
 
-/** "Chat deleted · Undo" at the bottom for a few seconds after a delete. */
+/** The agent asks to do something on the phone that needs your OK (PhoneBridge). */
+@Composable
+internal fun PhoneAskHost() {
+    val ask by app.ocmobile.data.PhoneBridge.asking.collectAsState()
+    val a = ask ?: return
+    app.ocmobile.ui.components.OcDialog(a.what, { a.answer.complete(false) }, "Allow", { a.answer.complete(true) }, dismissText = "Deny") {
+        Txt(a.detail, size = 15.sp, color = Oc.c.textDim, lineHeight = 21.sp, raw = a.raw)
+    }
+}
+
+/** After the app crashed: once, offers to send what happened, so a crash reaches the developer with its cause. */
+@Composable
+private fun CrashOfferHost() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var error by remember { mutableStateOf(app.ocmobile.data.BugReport.unseenCrash()) }
+    val e = error ?: return
+    val close = { app.ocmobile.data.BugReport.crashOffered(); error = null }
+    // a newer version may already have the fix: that helps now, a report about the old one doesn't
+    val upd by app.ocmobile.data.Updater.state.collectAsState()
+    if (upd is app.ocmobile.data.Updater.State.Available) {
+        app.ocmobile.ui.components.OcDialog("cl0udly closed unexpectedly", { close() }, "Update", { app.ocmobile.ui.components.UpdateUi.open.value = true; close() }, dismissText = "Not now") {
+            Txt("There is a newer version, and it may already have the fix.", size = 15.sp, color = Oc.c.textDim, lineHeight = 21.sp)
+        }
+        return
+    }
+    app.ocmobile.ui.components.OcDialog("cl0udly closed unexpectedly", { close() }, "Send report", {
+        // "java.lang.IllegalStateException: text" → "Crash: IllegalStateException: text"
+        val title = (e.substringBefore(':').substringAfterLast('.') + e.substringAfter(':', "").let { if (it.isBlank()) "" else ":$it" }).take(90)
+        app.ocmobile.data.BugReport.open(ctx, "Crash: $title", "", true) // i18n-ignore
+        close()
+    }, dismissText = "Not now") {
+        Txt("Last time the app closed because of an error. A report with the error and phone details helps fix it. You'll see it on GitHub before sending.", size = 15.sp, color = Oc.c.textDim, lineHeight = 21.sp)
+    }
+}
+
+/** "Chat deleted, Undo" at the bottom for a few seconds after a delete. */
 @Composable
 private fun UndoHost() {
     val c = Oc.c

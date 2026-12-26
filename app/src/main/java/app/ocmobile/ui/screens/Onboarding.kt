@@ -1,5 +1,8 @@
 package app.ocmobile.ui.screens
 
+import app.ocmobile.ui.openIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.animation.animateContentSize
 import app.ocmobile.ui.theme.Mo
 
 import app.ocmobile.ui.theme.screenBackdrop
@@ -182,7 +185,7 @@ fun Onboarding() {
 private fun SetupLine(rt: RuntimeState) {
     val c = Oc.c
     val (text, dot, p) = when (rt) {
-        is RuntimeState.Installing -> Triple("Setting up OpenCode · ${app.ocmobile.data.I18n.t(rt.step)}" + (rt.progress?.let { " · ${(it * 100).toInt()}%" } ?: ""), c.accent, rt.progress)
+        is RuntimeState.Installing -> Triple("Setting up OpenCode, ${app.ocmobile.data.I18n.t(rt.step)}" + (rt.progress?.let { ", ${(it * 100).toInt()}%" } ?: ""), c.accent, rt.progress)
         is RuntimeState.InstallFailed -> Triple("Setup stopped. You can retry on the last step", c.danger, null)
         is RuntimeState.Running -> Triple("OpenCode is ready", c.ok, 1f)
         is RuntimeState.NotInstalled -> Triple("Preparing…", c.textDim, null)
@@ -221,21 +224,100 @@ private fun Appear(shown: Boolean, i: Int, content: @Composable () -> Unit) =
 // ---------- 1. welcome ----------
 
 @Composable
-private fun WelcomeStep() {
+internal fun WelcomeStep() {
     val c = Oc.c
     var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { shown = true }
-    Column(Modifier.fillMaxSize().padding(horizontal = 28.dp), verticalArrangement = Arrangement.Center) {
-        app.ocmobile.ui.components.PixelCloud(Modifier.size(width = 150.dp, height = 102.dp), cue = 0)
-        Spacer(Modifier.height(28.dp))
-        Appear(shown, 0) { Heading("Hi, I'm cl0udly", size = 34.sp) }
-        Spacer(Modifier.height(10.dp))
-        Appear(shown, 1) { Txt("An agent that writes and runs code, right on this phone.", size = 18.sp, color = c.textDim, lineHeight = 25.sp) }
-        Spacer(Modifier.height(32.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            Appear(shown, 2) { WelcomeLine(Ic.Terminal, "Code, files and a terminal", "No computer needed: OpenCode runs inside the app.") }
-            Appear(shown, 3) { WelcomeLine(Ic.Laptop, "Your computer too", "Connect it once, then work on it from here.") }
-            Appear(shown, 4) { WelcomeLine(Ic.Scroll, "Remembers what matters", "Only if you want, and you can read every note.") }
+    val motion = app.ocmobile.ui.theme.rememberMotionEnabled()
+    // the cloud floats down into place, a little bigger than the rest, then says hello (cue)
+    val drop = remember { androidx.compose.animation.core.Animatable(if (motion) 0f else 1f) }
+    LaunchedEffect(Unit) {
+        shown = true
+        drop.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.62f, stiffness = 260f))
+    }
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        val fitH = maxHeight
+        // centered while it fits; on a small phone or with large text it scrolls
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            Column(Modifier.fillMaxWidth().heightIn(min = fitH).padding(horizontal = 28.dp, vertical = 8.dp), verticalArrangement = Arrangement.Center) {
+                app.ocmobile.ui.components.PixelCloud(
+                    Modifier.size(width = 150.dp, height = 102.dp).graphicsLayer {
+                        val e = drop.value
+                        alpha = e.coerceIn(0f, 1f); translationY = (1f - e) * -48.dp.toPx()
+                        scaleX = 0.86f + 0.14f * e; scaleY = scaleX; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
+                    },
+                    cue = 0,
+                )
+                Spacer(Modifier.height(26.dp))
+                WordsIn("Hi, I'm cl0udly", shown)
+                Spacer(Modifier.height(10.dp))
+                Appear(shown, 3) { Txt("An agent that writes and runs code, right on this phone.", size = 18.sp, color = c.textDim, lineHeight = 25.sp) }
+                Spacer(Modifier.height(24.dp))
+                Appear(shown, 4) { IntroDemo(motion) }
+                Spacer(Modifier.height(26.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Appear(shown, 6) { WelcomeLine(Ic.Terminal, "Code, files and a terminal", "No computer needed: OpenCode runs inside the app.") }
+                    Appear(shown, 7) { WelcomeLine(Ic.Laptop, "Your computer too", "Connect it once, then work on it from here.") }
+                    Appear(shown, 8) { WelcomeLine(Ic.Scroll, "Remembers what matters", "Only if you want, and you can read every note.") }
+                }
+            }
+        }
+    }
+}
+
+/** The greeting comes in word by word, each rising a little: quick, like someone saying it. */
+@Composable
+private fun WordsIn(text: String, shown: Boolean) {
+    val words = app.ocmobile.data.I18n.t(text).split(' ')
+    androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        words.forEachIndexed { i, w ->
+            AnimatedVisibility(shown, enter = fadeIn(tween(Mo.SMALL, delayMillis = 120 + 70 * i, easing = Mo.Out)) + slideInVertically(tween(Mo.MEDIUM, delayMillis = 120 + 70 * i, easing = Mo.Out)) { it / 3 }) {
+                Heading(w, size = 34.sp)
+            }
+        }
+    }
+}
+
+/**
+ * A small chat that plays itself once: you ask for a packing list, the cloud thinks a moment and types it out.
+ * Shows what the app is for before the first message. With motion off it simply stands finished.
+ */
+@Composable
+private fun IntroDemo(motion: Boolean) {
+    val c = Oc.c
+    val answer = listOf("Here's your list:", "1. Passport and tickets", "2. Phone charger", "3. A warm jacket").joinToString("\n") { app.ocmobile.data.I18n.t(it) }
+    var phase by remember { mutableIntStateOf(if (motion) 0 else 3) }
+    var typed by remember { mutableIntStateOf(if (motion) 0 else answer.length) }
+    LaunchedEffect(motion) {
+        if (!motion) return@LaunchedEffect
+        kotlinx.coroutines.delay(700); phase = 1
+        kotlinx.coroutines.delay(650); phase = 2
+        kotlinx.coroutines.delay(900); phase = 3
+        while (typed < answer.length) { kotlinx.coroutines.delay(22); typed = (typed + 2).coerceAtMost(answer.length) }
+    }
+    Column(
+        Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).background(c.surface)
+            .border(1.dp, c.border, androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).then(Modifier.animateContentSize(tween(Mo.MEDIUM, easing = Mo.Out)))
+            .padding(16.dp),
+    ) {
+        AnimatedVisibility(phase >= 1, Modifier.align(Alignment.End), enter = fadeIn(tween(Mo.SMALL, easing = Mo.Out)) + slideInVertically(tween(Mo.MEDIUM, easing = Mo.Out)) { it / 2 }) {
+            Txt(
+                "Make a packing list for a trip",
+                Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp)).background(c.userBubble).padding(horizontal = 14.dp, vertical = 9.dp),
+                size = 15.sp, lineHeight = 20.sp,
+            )
+        }
+        if (phase >= 2) {
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.Top) {
+                app.ocmobile.ui.components.MiniCloudIcon(22.dp, if (phase == 2) app.ocmobile.ui.components.MiniMood.Search else app.ocmobile.ui.components.MiniMood.Idle)
+                Spacer(Modifier.width(10.dp))
+                if (phase == 2) Txt("Thinking…", size = 15.sp, color = c.textDim)
+                // the whole answer is measured from the start, so the card grows once and doesn't jump line by line
+                else Box {
+                    Txt(answer, size = 15.sp, lineHeight = 21.sp, color = androidx.compose.ui.graphics.Color.Transparent, raw = true)
+                    Txt(answer.take(typed), size = 15.sp, lineHeight = 21.sp, raw = true)
+                }
+            }
         }
     }
 }
@@ -308,12 +390,13 @@ private fun AccessStep() {
         StepTitle("What it may use", "All optional. Each one makes something work, and you can change them later in Android settings.")
         Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Access(Ic.Bell, "Notifications", "Answers, progress on the lock screen and Allow / Deny buttons", notif) {
-                ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                ctx.openIn(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
             Access(Ic.Zap, "Keep working in the background", "So long tasks don't stop when the screen is off", battery) {
                 @Suppress("BatteryLife")
-                ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                ctx.openIn(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
+            if (remember { app.ocmobile.runtime.Vendor.has(ctx) }) Access(Ic.Refresh, "Autostart", "This phone stops apps by itself. Turn the switch on for cl0udly", prefs.autostartAsked) { prefs.autostartAsked = true; app.ocmobile.runtime.Vendor.open(ctx) }
             Access(Ic.Mic, "Microphone", "Dictation", has(Manifest.permission.RECORD_AUDIO)) { ask.launch(arrayOf(Manifest.permission.RECORD_AUDIO)) }
             Row(
                 Modifier.fillMaxWidth().clip(Oc.round(18.dp)).background(c.surface).border(1.dp, c.border, Oc.round(18.dp)).padding(16.dp),

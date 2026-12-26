@@ -107,7 +107,7 @@ fun MascotSettings(nav: Nav) {
 }
 
 private fun outfitLabel(v: String): String = when (v) {
-    "auto" -> "By date" + (Holiday.now()?.let { h -> Holiday.wardrobe.firstOrNull { it.second == h }?.first?.let { " · $it today" } } ?: "")
+    "auto" -> "By date" + (Holiday.now()?.let { h -> Holiday.wardrobe.firstOrNull { it.second == h }?.first?.let { ", $it today" } } ?: "")
     "off" -> "None"
     else -> Holiday.wardrobe.firstOrNull { it.second.name == v }?.first ?: v
 }

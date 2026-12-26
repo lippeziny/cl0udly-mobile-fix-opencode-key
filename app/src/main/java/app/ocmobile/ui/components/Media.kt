@@ -1,5 +1,6 @@
 package app.ocmobile.ui.components
 
+import app.ocmobile.ui.openIn
 import app.ocmobile.ui.theme.Oc
 import android.content.ContentValues
 import android.content.Context
@@ -224,7 +225,7 @@ private fun shareImage(ctx: Context, url: String) {
     val f = File(ctx.cacheDir, "camera").apply { mkdirs() }.let { File(it, "share-${System.currentTimeMillis()}.$ext") }
     f.writeBytes(bytes)
     val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
-    ctx.startActivity(
+    ctx.openIn(
         Intent.createChooser(
             Intent(Intent.ACTION_SEND).setType(mimeOf(url)).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
             null,

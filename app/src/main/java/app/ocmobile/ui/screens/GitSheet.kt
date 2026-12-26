@@ -1,5 +1,6 @@
 package app.ocmobile.ui.screens
 
+import app.ocmobile.Graph
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -45,7 +46,8 @@ fun GitSheet(dir: String, onDismiss: () -> Unit) {
     LaunchedEffect(dir) { load() }
     fun act(name: String, block: suspend () -> Pair<Int, String>) {
         busy = name
-        scope.launch { val (_, out) = block(); output = out.trim().takeLast(1500); load(); busy = null }
+        // a commit or push goes on if the sheet closes
+        Graph.scope.launch { val (_, out) = runCatching { block() }.getOrElse { 1 to (it.message ?: "Git failed") }; output = out.trim().takeLast(1500); load(); busy = null }
     }
     OcSheet(onDismiss, "Git", skipHalf = false) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 28.dp).heightIn(max = 660.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {

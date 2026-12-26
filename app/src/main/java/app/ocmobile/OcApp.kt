@@ -4,6 +4,8 @@ import app.ocmobile.data.Sync
 import app.ocmobile.data.BugReport
 import app.ocmobile.runtime.OcUpdater
 import app.ocmobile.data.I18n
+import app.ocmobile.data.Integrations
+import app.ocmobile.data.LangMaker
 import android.app.Application
 import app.ocmobile.api.EventHub
 import app.ocmobile.api.OpenCodeApi
@@ -11,6 +13,7 @@ import app.ocmobile.data.Brain
 import app.ocmobile.data.Catalog
 import app.ocmobile.data.LiveNotify
 import app.ocmobile.data.PhoneBridge
+import app.ocmobile.data.Widgets
 import app.ocmobile.data.Devices
 import app.ocmobile.data.ChatHub
 import app.ocmobile.data.Memory
@@ -61,8 +64,11 @@ object Graph {
         app = a
         BugReport.recordCrashes(a)
         prefs = Prefs(a)
+        LangMaker.load()
         I18n.lang = prefs.language
         paths = RuntimePaths(a)
+        // the ad build's demo chats live outside git; by name, so a clean checkout builds without them
+        if (BuildConfig.DEMO) runCatching { Class.forName("app.ocmobile.DemoSeed").let { it.getMethod("apply", Application::class.java).invoke(it.getField("INSTANCE").get(null), a) } }
         devices = Devices(prefs)
         api = OpenCodeApi(prefs)
         runtime = RuntimeController(a, paths, prefs, api)
@@ -84,8 +90,9 @@ object Graph {
         }
         events = EventHub(api, runtime)
         chats = ChatHub(api, events, prefs)
-        usage = UsageTracker(a, api, prefs, events)
+        // the catalog first: the usage tracker asks it for the plan of the model in use as soon as it's made
         catalog = Catalog(api, prefs, events)
+        usage = UsageTracker(a, api, prefs, events)
         events.start(scope)
         chats.start()
         catalog.start()
@@ -94,13 +101,17 @@ object Graph {
         Sync.start(a)
         Scheduler.load(a)
         PhoneBridge.start()
+        scope.launch(Dispatchers.IO) { Widgets.load() }
         LiveNotify.start()
         // the server is up: connect the "phone" MCP to it (the config entry changes only when needed)
         scope.launch { runtime.state.collect { if (it is app.ocmobile.runtime.RuntimeState.Running) PhoneBridge.register() } }
         Memory.sync()
-        Brain.install()
+        if (paths.rootfsReady) Brain.install()
         Vault.restore()
         Vault.reconcileAccount()
         scope.launch(Dispatchers.IO) { while (true) { Vault.save(); Vault.reconcileAccount(); delay(30_000) } }
+        // a language being made (or changed) in a chat shows up within seconds
+        scope.launch(Dispatchers.IO) { while (true) { runCatching { LangMaker.pull() }; delay(4_000) } }
+        scope.launch(Dispatchers.IO) { Integrations.installSkill(); Integrations.watch() }
     }
 }

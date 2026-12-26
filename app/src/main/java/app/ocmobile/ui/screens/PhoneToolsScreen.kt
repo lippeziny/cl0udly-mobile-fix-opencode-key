@@ -67,7 +67,7 @@ fun PhoneToolsScreen(nav: Nav) {
                     subtitle = when {
                         Graph.devices.isRemote -> "Only for the server on this phone"
                         !prefs.phoneTools -> "Off"
-                        status == "connected" -> "Connected · ${PhoneBridge.enabledTools().size} tools"
+                        status == "connected" -> "Connected, ${PhoneBridge.enabledTools().size} tools"
                         status == null -> "Starts with the server"
                         else -> "Status: $status"
                     },

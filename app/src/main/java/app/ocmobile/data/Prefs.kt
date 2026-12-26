@@ -64,6 +64,10 @@ class Prefs(ctx: Context) {
     var drawerRecent by str("drawer_recent", "12")
     var drawerByDay by bool("drawer_by_day", true)
     var replyCards by bool("reply_cards", true)
+    var variantByModel by str("variant_by_model", "")      // provider/model=level, one a line
+    var crashSeen by str("crash_seen", "0")             // when the last crash was offered as a report (its file's time)
+    var speedShow by bool("speed_show", true)            // tok/s and time to first token under replies, the average above the input
+    var speedStats by str("speed_stats", "{}")           // each model's average speed, see Speed
     var winterIcons by bool("winter_icons", true)        // the winter set of icons
     var winterFrost by bool("winter_frost", true)        // frost round the input while the agent works
     var winterSnowfall by bool("winter_snowfall", true)  // snow falling on the home screen
@@ -84,7 +88,9 @@ class Prefs(ctx: Context) {
     var tabsInChat by bool("tabs_in_chat", false)         // false: a chat takes the whole screen
     var listGroup by str("list_group", "")                // day | status | folder | none; "" follows drawerByDay
     var plusStyle by str("plus_style", "popover")         // popover | sheet
-    var replyFiles by bool("reply_files", true)           // "Files · 3" under a reply that changed files
+    var autostartAsked by bool("autostart_asked", false)  // the maker's own Autostart page was opened (Vendor)
+    var nextSteps by bool("next_steps", true)             // the cloud offers what to do next after finished work
+    var replyFiles by bool("reply_files", true)           // "Files, 3" under a reply that changed files
     var composerChips by bool("composer_chips", true)     // folder · branch above the input in a code chat
     var micHold by bool("mic_hold", true)                 // hold the mic to dictate, let go to insert
     var searchProjects by bool("search_projects", true)   // search finds projects too
@@ -95,12 +101,30 @@ class Prefs(ctx: Context) {
     // Appearance
     /** Providers hidden from the model menus (comma-separated); they stay connected and in Settings. */
     var hiddenProviders by str("hidden_providers", "")
+    /** Single models hidden from the model menus ("provider/model", comma-separated): a key that can't use one, a list too long. */
+    var hiddenModels by str("hidden_models", "")
+    fun modelHidden(provider: String, model: String) = "$provider/$model" in hiddenModels.split(',')
+    fun setModelHidden(provider: String, model: String, hide: Boolean) {
+        val l = hiddenModels.split(',').filter { it.isNotBlank() && it != "$provider/$model" }
+        hiddenModels = (if (hide) l + "$provider/$model" else l).joinToString(",")
+    }
     fun providerHidden(id: String) = id.isNotBlank() && id in hiddenProviders.split(',')
     fun hideProvider(id: String, hide: Boolean) {
         val l = hiddenProviders.split(',').filter { it.isNotBlank() && it != id }
         hiddenProviders = (if (hide) l + id else l).joinToString(",")
     }
-    var customInstructions by str("custom_instructions", "")  // the user's own words to the model, sent with every message
+    var customInstructions by str("custom_instructions", "")  // the first version's single text; moved into a set (Instructions)
+    var instructionSets by str("instruction_sets", "")        // JSON list of named sets
+    var activeInstructions by str("active_instructions", "")  // id of the set in use
+    var instructionsOn by bool("instructions_on", true)
+    var instructionsReplacePersona by bool("instructions_replace_persona", false)
+    /** Models pinned to the top of the model panel by a long press, provider/model, in the order pinned. */
+    var pinnedModels by str("pinned_models", "")
+    fun modelPinned(provider: String, model: String) = "$provider/$model" in pinnedModels.split(',')
+    fun setModelPinned(provider: String, model: String, pin: Boolean) {
+        val l = pinnedModels.split(',').filter { it.isNotBlank() && it != "$provider/$model" }
+        pinnedModels = (if (pin) l + "$provider/$model" else l).joinToString(",")
+    }
     var recentModels by str("recent_models", "")      // provider/model, comma-separated, most recent first
     /** The interface: only cl0udly's own looks stay; one borrowed from another app reads as cl0udly. */
     var edition: String
@@ -147,6 +171,7 @@ class Prefs(ctx: Context) {
     var megaIds by str("mega_ids", "")                 // chats that ran one: id@start,…
     var limitWarned by str("limit_warned", "")       // the window already warned about, "5-hour@<reset>"
     var language by str("language", "system")         // system | en | ru: the app's own words
+    var enterKeyModeValue by str("enter_key_mode", "physical")  // physical | always | never: what Enter does in the chat input
     var accessBannerHidden by bool("access_banner_hidden", false)  // dismissed the hint about background work and notifications
     // the cl0udly mascot: the "cl0udly" tab in settings
     var mascotOn by bool("mascot_on", true)
@@ -174,11 +199,12 @@ class Prefs(ctx: Context) {
     var brainStyle by bool("brain_style", true)         // brief replies, every step checked (cl0udly-brain plugin)
     var brainPrune by str("brain_prune", "8000")       // tool output cut to head and tail above this many characters; 0 keeps it
     var updateAuto by bool("update_auto", true)          // check GitHub releases on launch
-    var autoResume by bool("auto_resume", false)          // a task cut off by a stopped server continues by itself
+    var autoResume by bool("auto_resume", true)           // a task cut off by a stopped server continues by itself
     var phoneTools by bool("phone_tools", true)          // "phone" MCP: the agent can act on this phone
     var phoneToken by str("phone_token", "")
     var phoneToolsOff by str("phone_tools_off", "")      // disabled tools, comma-separated
     var liveNotify by bool("live_notify", true)          // notification with work progress and permission buttons
+    var questionAuto by bool("question_auto", true)      // a question nobody answers for 10 minutes: the agent picks itself
     var busyIds by str("busy_ids", "")                   // sessions that were running at the last known state
     var interruptedIds by str("interrupted_ids", "")     // tasks cut off by a server stop
     var updateCheckedAt by lng("update_checked_at", 0L)
@@ -231,6 +257,14 @@ class Prefs(ctx: Context) {
     // Server
     var serverPort by str("server_port", if (app.ocmobile.BuildConfig.DEBUG) "4196" else "4096")
     var keepAwake by bool("keep_awake", true)
+    /** OpenCode's undo history (snapshots of the project before each edit); off saves gigabytes, edits can't be undone then. */
+    var undoHistory by bool("undo_history", true)
+    /** When dev tools and compilers were last installed or updated: "Update" runs at most once a day. */
+    var devToolsUpdated by lng("dev_tools_updated", 0L)
+    var compilersUpdated by lng("compilers_updated", 0L)
+    /** The app version and time the space was last counted (StorageCheck). */
+    var storageCheckedVersion by lng("storage_checked_version", 0L)
+    var storageCheckedAt by lng("storage_checked_at", 0L)
     var autoStartServer by bool("auto_start", true)
     var noSeccomp by bool("no_seccomp", false)
     var runtimeReady by bool("runtime_ready", false)
@@ -245,7 +279,12 @@ class Prefs(ctx: Context) {
     var ocNotice by str("oc_notice", "")
 
     // Model / mode selection
-    var providerId by str("model_provider", "")
+    private var providerIdRaw by str("model_provider", "")
+    /** Called when the model's provider changes: the limits follow the provider in use (UsageTracker). */
+    @Volatile var onProviderChanged: (() -> Unit)? = null
+    var providerId: String
+        get() = providerIdRaw
+        set(v) { val changed = v != providerIdRaw; providerIdRaw = v; if (changed) onProviderChanged?.invoke() }
     var modelId by str("model_id", "")
     var variant by str("model_variant", "")
     /** Each chat remembers its model (ChatModels); off: one model for all chats. */
@@ -266,6 +305,8 @@ class Prefs(ctx: Context) {
     var limitWeek by dbl("limit_week", 30.0)
     var limitMonth by dbl("limit_month", 60.0)
     var limitProviders by str("limit_providers", "opencode-go")
+    /** Limits follow the provider of the model in use (its own plan); off once providers are picked by hand. */
+    var limitAuto by bool("limit_auto", true)
 
     val serverPassword: String
         get() {
@@ -313,4 +354,10 @@ class Prefs(ctx: Context) {
     fun getDir(deviceId: String): String? = sp.getString("dir_$deviceId", null)
 
     val hasModel get() = providerId.isNotBlank() && modelId.isNotBlank()
+
+    /** Exit route for the server's traffic: "off", "warp", "proxy" or "tor". */
+    var egressPreset by str("egress_preset", "off")
+
+    /** Swap the exit IP by itself when a free model hits its limit. */
+    var egressAuto by bool("egress_auto", true)
 }

@@ -46,7 +46,7 @@ fun TimelineSheet(chat: Chat, onDismiss: () -> Unit) {
             listOfNotNull(
                 Timeline.duration(span), "${steps.count { it.kind == Timeline.Kind.Tool }} steps",
                 if (helpers > 0) "$helpers helpers" else null, if (cost > 0) app.ocmobile.ui.components.Fmt.money(cost) else null,
-            ).joinToString("  ·  "),
+            ).joinToString(", "),
             Modifier.padding(horizontal = 24.dp, vertical = 4.dp), size = 14.sp, color = c.textDim,
         )
         if (steps.isEmpty()) Txt("Nothing has happened in this chat yet.", Modifier.padding(24.dp), size = 15.sp, color = c.textDim)

@@ -83,6 +83,10 @@ private fun IntegrationSheet(i: Integrations.Integration, onDone: () -> Unit) {
                     runCatching { Integrations.start(i) }.onFailure { Graph.chats.toasts.tryEmit(it.message ?: "Couldn't start it") }
                 }
             }, modifier = Modifier.fillMaxWidth(), filled = !on)
+            if (on) Pill("Save and restart", {
+                Integrations.saveValues(i, values.toMap())
+                runCatching { Integrations.restart(i) }.onFailure { Graph.chats.toasts.tryEmit(it.message ?: "Couldn't start it") }
+            }, modifier = Modifier.fillMaxWidth())
             if (log.isNotBlank()) {
                 Txt("Log", size = 14.sp, color = c.textDim)
                 Txt(log.takeLast(2000), size = 12.sp, color = c.textDim, family = Oc.mono, raw = true)

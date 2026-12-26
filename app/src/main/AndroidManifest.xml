@@ -9,12 +9,28 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- the newest photos in the "+" sheet, read straight from the media store (RecentPhotos) -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <!-- the makers' own Autostart pages (Vendor.kt): Android 11+ hides them from apps that don't name them -->
+    <queries>
+        <package android:name="com.miui.securitycenter" />
+        <package android:name="com.transsion.phonemaster" />
+        <package android:name="com.coloros.safecenter" />
+        <package android:name="com.oppo.safe" />
+        <package android:name="com.oneplus.security" />
+        <package android:name="com.vivo.permissionmanager" />
+        <package android:name="com.iqoo.secure" />
+        <package android:name="com.huawei.systemmanager" />
+        <package android:name="com.hihonor.systemmanager" />
+        <package android:name="com.meizu.safe" />
+        <package android:name="com.asus.mobilemanager" />
+    </queries>
 
     <application
         android:name=".OcApp"
@@ -26,6 +42,7 @@
         android:roundIcon="@mipmap/ic_look_cloud"
         android:label="@string/app_name"
         android:supportsRtl="true"
+        android:enableOnBackInvokedCallback="true"
         android:usesCleartextTraffic="true"
         android:theme="@style/Theme.OpenCode">
         <!-- the QR scanner module is downloaded with the app, not on the first scan -->
@@ -372,7 +389,27 @@
             </intent-filter>
         </activity-alias>
 
-        <receiver android:name=".data.Scheduler$Receiver" android:exported="false" />
+        <receiver android:name=".data.Scheduler$Receiver" android:exported="false">
+            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
+        </receiver>
+        <!-- a widget's settings, from the pencil on the home screen or its own button -->
+        <activity android:name=".ui.WidgetSetup" android:exported="false" android:excludeFromRecents="true" android:taskAffinity="" android:label="@string/widget_setup" android:windowSoftInputMode="adjustResize">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" /></intent-filter>
+        </activity>
+        <!-- widgets the agent makes (Widgets.kt) -->
+        <receiver android:name=".data.Widgets$Small" android:exported="false" android:label="@string/widget_small">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_small" />
+        </receiver>
+        <receiver android:name=".data.Widgets$Wide" android:exported="false" android:label="@string/widget_wide">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_wide" />
+        </receiver>
+        <receiver android:name=".data.Widgets$Large" android:exported="false" android:label="@string/widget_large">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_large" />
+        </receiver>
+        <receiver android:name=".data.Widgets$Tick" android:exported="false" />
         <receiver android:name=".data.Updater$Receiver" android:exported="false" />
         <receiver android:name=".data.LiveNotify$Action" android:exported="false" />
 

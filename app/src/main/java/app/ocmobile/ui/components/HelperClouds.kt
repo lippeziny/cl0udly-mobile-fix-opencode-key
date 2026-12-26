@@ -145,7 +145,8 @@ object HelperView {
  */
 @Composable
 fun HelperClouds(sessionId: String) {
-    val runs = rememberHelperRuns(sessionId)
+    // a finished or failed helper goes away with a tap on its mark (a dead cloud stayed in the way)
+    val runs = rememberHelperRuns(sessionId).filter { !Dismissed.has("helper:" + it.callId) }
     // your team waits here too: each sub-agent that's on and not busy right now sits as a still cloud
     @Suppress("UNUSED_VARIABLE") val added = Team.justAdded   // a new sub-agent redraws the row
     val busy = runs.filter { it.status == "working" || it.status == "asking" }.map { it.agent }.toSet()
@@ -207,7 +208,13 @@ private fun HelperCloud(sessionId: String, r: HelperRun, variant: Int) {
             .padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        HelperGlyph(r.status, 38.dp, r.agent, variant)
+        Box {
+            HelperGlyph(r.status, 38.dp, r.agent, variant)
+            if (r.status == "done" || r.status == "failed") Box(
+                Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-6).dp).size(26.dp).clip(CircleShape)
+                    .clickable(onClickLabel = app.ocmobile.data.I18n.t("Hide")) { Dismissed.add("helper:" + r.callId) },
+            )
+        }
         Spacer(Modifier.height(4.dp))
         Txt(short(Team.display(r.agent)) + if (variant > 0) " ${variant + 1}" else "", size = 12.sp, color = if (r.status == "asking") c.accent else c.textDim, maxLines = 1)
     }
@@ -320,10 +327,11 @@ private fun HelperCard(r: HelperRun, variant: Int, close: () -> Unit) {
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Txt(Team.display(r.agent), size = 19.sp, weight = FontWeight.SemiBold, maxLines = 1)
-                Txt(listOf(Team.cost(ref), statusText(r.status)).joinToString("  ·  "), size = 13.sp, color = c.textDim, maxLines = 1)
+                Txt(listOf(Team.cost(ref), statusText(r.status)).joinToString(", "), size = 13.sp, color = c.textDim, maxLines = 1)
             }
             IconBtn(Ic.Close, close, contentDescription = app.ocmobile.data.I18n.t("Close"))
         }
+        Txt(Team.role(r.agent), Modifier.padding(start = 20.dp, end = 20.dp, bottom = 12.dp), size = 14.sp, color = c.textDim, lineHeight = 20.sp)
         Box(Modifier.fillMaxWidth().height(1.dp).background(c.border))
         val child = r.childId
         val chat = remember(child) { child?.let { Graph.chats.chat(it) } }

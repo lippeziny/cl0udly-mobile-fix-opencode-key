@@ -61,11 +61,14 @@ object Backup {
     /** The server is stopped while archiving: the chat database is SQLite and can't be copied live. */
     private suspend fun <T> withServerStopped(block: suspend () -> T): T {
         val rt = Graph.runtime
-        rt.stopServer()
-        // the old server loop must finish completely, otherwise it writes "stopped" over the new start
-        kotlinx.coroutines.withTimeoutOrNull(20_000) { while (rt.serverAlive) delay(200) }
-        delay(800)
-        try { return block() } finally { rt.startServer() }
+        // from the stop on: cancelled while it waited here, the server stayed off
+        try {
+            rt.stopServer()
+            // the old server loop must finish completely, otherwise it writes "stopped" over the new start
+            kotlinx.coroutines.withTimeoutOrNull(20_000) { while (rt.serverAlive) delay(200) }
+            delay(800)
+            return block()
+        } finally { rt.startServer() }
     }
 
     private var exportJob: kotlinx.coroutines.Job? = null

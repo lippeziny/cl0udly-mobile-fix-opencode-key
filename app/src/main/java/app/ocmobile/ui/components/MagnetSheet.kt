@@ -113,7 +113,18 @@ fun MagnetSheet(
                 closing = true
                 scope.launch { pos.animateTo(h, if (motion) tween(Mo.SMALL, easing = Mo.Out) else tween(0)); onDismiss(); after() }
             }
-            androidx.activity.compose.BackHandler { if (onBack != null) onBack() else close() }
+            if (onBack != null) androidx.activity.compose.BackHandler { onBack() }
+            // the back gesture lowers the sheet as the finger goes; let go and it drops away, turn back and it rises
+            else androidx.activity.compose.PredictiveBackHandler(!closing) { progress ->
+                val start = pos.value
+                try {
+                    progress.collect { e -> pos.snapTo(start + (h - start) * 0.4f * e.progress) }
+                    close()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    scope.launch { pos.animateTo(start, tween(Mo.SMALL, easing = Mo.Out)) }
+                    throw e
+                }
+            }
 
             // the finger's position, made sticky near the anchors and stretchy above the top
             fun shown(r: Float): Float {

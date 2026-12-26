@@ -1,5 +1,6 @@
 package app.ocmobile.ui.screens
 
+import app.ocmobile.ui.openIn
 import app.ocmobile.ui.theme.Mo
 
 import app.ocmobile.ui.theme.screenBackdrop
@@ -71,9 +72,9 @@ import kotlinx.coroutines.launch
 class FreeProvider(val id: String, val title: String, val note: String, val url: String, val keyRegex: Regex?, val where: String)
 
 val freeProviders = listOf(
-    FreeProvider("github-copilot", "GitHub", "Copilot · free plan", "", null, "GitHub"),
-    FreeProvider("google", "Google", "Gemini · free tier", "https://aistudio.google.com/apikey", Regex("AIza[0-9A-Za-z_\\-]{30,}"), "Google AI Studio"),
-    FreeProvider("groq", "Groq", "Fast open models · free tier", "https://console.groq.com/keys", Regex("gsk_[A-Za-z0-9]{30,}"), "Groq Console"),
+    FreeProvider("github-copilot", "GitHub", "Copilot, free plan", "", null, "GitHub"),
+    FreeProvider("google", "Google", "Gemini, free tier", "https://aistudio.google.com/apikey", Regex("AIza[0-9A-Za-z_\\-]{30,}"), "Google AI Studio"),
+    FreeProvider("groq", "Groq", "Fast open models, free tier", "https://console.groq.com/keys", Regex("gsk_[A-Za-z0-9]{30,}"), "Groq Console"),
     FreeProvider("openrouter", "OpenRouter", "Models marked :free", "https://openrouter.ai/settings/keys", Regex("sk-or-[A-Za-z0-9_\\-]{20,}"), "OpenRouter"),
 )
 
@@ -94,7 +95,7 @@ fun ConnectScreen(providerId: String, nav: Nav) {
     var handled by remember { mutableStateOf(false) }
     val device = fp.keyRegex == null
 
-    fun open(url: String) = ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    fun open(url: String) = ctx.openIn(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
     fun done(method: String) {
         Graph.prefs.signedIn = method

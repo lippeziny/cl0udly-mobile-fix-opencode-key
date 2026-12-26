@@ -75,9 +75,10 @@ fun AlmostDrawer(nav: Nav, shown: Boolean, close: () -> Unit) {
     val pinned = if (prefs.drawerPinned) sessions.filter { it.id in pinnedIds } else emptyList()
     // "Show more" adds 20 at a time, for as long as the menu stays open
     var more by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(0) }
+    var pinOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
     val rest = sessions.count { !prefs.drawerPinned || it.id !in pinnedIds }
     val recent = sessions.filter { !prefs.drawerPinned || it.id !in pinnedIds }.let { l -> prefs.drawerRecent.toIntOrNull()?.let { l.take(it + more) } ?: l }
-    fun go(r: Route) { close(); nav.root(r) }
+    fun go(r: Route) { nav.root(r); closeAfterSwap(close) }
     val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // settings live in the header, so the list doesn't repeat them
     val sections = DrawerSections.shown().filter { it.key != "settings" }
@@ -89,11 +90,9 @@ fun AlmostDrawer(nav: Nav, shown: Boolean, close: () -> Unit) {
         androidx.compose.runtime.key(prefs.group()) {
             LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(bottom = 116.dp + navBar)) {
                 if (prefs.drawerHeader) item {
-                    Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 16.dp, bottom = 14.dp).rise(0, shown), verticalAlignment = Alignment.CenterVertically) {
-                        CloudMark(30.sp, Modifier.weight(1f))
-                        LineButton(Ic.Sliders, "Settings") { go(Route.Settings) }
-                        Spacer(Modifier.width(10.dp))
-                        Box(Modifier.size(48.dp).clip(CircleShape).border(1.dp, c.border, CircleShape)) { Avatar(48.dp) { go(Route.Profile) } }
+                    // just the name on top, as in Claude: settings moved down to the thumb, next to search
+                    Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, top = 22.dp, bottom = 18.dp).rise(0, shown), verticalAlignment = Alignment.CenterVertically) {
+                        CloudMark(32.sp, Modifier.weight(1f))
                     }
                 }
                 item {
@@ -102,11 +101,22 @@ fun AlmostDrawer(nav: Nav, shown: Boolean, close: () -> Unit) {
                             sections.forEachIndexed { k, s -> Line(s.label, s.icon, Modifier.rise(first + k, shown)) { go(s.route) } }
                         }
                     }
-                    if (sections.isNotEmpty()) Box(Modifier.padding(horizontal = 24.dp, vertical = 14.dp).fillMaxWidth().height(1.dp).background(c.border).rise(after - 1, shown))
+                    if (sections.isNotEmpty()) Spacer(Modifier.height(10.dp))
                 }
                 if (pinned.isNotEmpty()) {
-                    item { Label("Pinned", Modifier.rise(after, shown)) }
-                    itemsIndexed(pinned, key = { _, it -> "p" + it.id }) { k, it -> Box(Modifier.animateItem(fadeInSpec = tween(Mo.SMALL, easing = Mo.Out), placementSpec = tween(Mo.MEDIUM, easing = Mo.Out), fadeOutSpec = tween(Mo.TAP, easing = Mo.Out))) { ChatLine(it, statuses[it.id], nav, close, Modifier.rise(after + 1 + k, shown)) }}
+                    // folds away with its arrow, as in Claude
+                    item {
+                        val turn by animateFloatAsState(if (pinOpen) 0f else -90f, tween(Mo.SMALL, easing = Mo.Out), label = "pinTurn")
+                        Row(
+                            Modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).tap(scale = 1f) { pinOpen = !pinOpen }
+                                .padding(start = 12.dp, end = 12.dp).rise(after, shown),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Txt("Pinned", Modifier.weight(1f).padding(top = 18.dp, bottom = 8.dp), size = 14.sp, color = c.textDim, weight = FontWeight.Medium)
+                            Ico(Ic.ChevronDown, Modifier.padding(top = 10.dp).graphicsLayer { rotationZ = turn }, tint = c.textDim, size = 18.dp)
+                        }
+                    }
+                    if (pinOpen) itemsIndexed(pinned, key = { _, it -> "p" + it.id }) { k, it -> Box(Modifier.animateItem(fadeInSpec = tween(Mo.SMALL, easing = Mo.Out), placementSpec = tween(Mo.MEDIUM, easing = Mo.Out), fadeOutSpec = tween(Mo.TAP, easing = Mo.Out))) { ChatLine(it, statuses[it.id], nav, close, Modifier.rise(after + 1 + k, shown), pinnedRow = true) }}
                 }
                 if (!loaded && recent.isEmpty() && pinned.isEmpty()) {
                     item(key = "loading") { app.ocmobile.ui.components.Skeleton(Modifier.animateItem(fadeInSpec = tween(Mo.SMALL, easing = Mo.Out), placementSpec = null, fadeOutSpec = tween(Mo.TAP, easing = Mo.Out)).padding(horizontal = 24.dp, vertical = 14.dp), lines = 5, height = 16.dp) }
@@ -117,7 +127,7 @@ fun AlmostDrawer(nav: Nav, shown: Boolean, close: () -> Unit) {
                         itemsIndexed(list, key = { _, it -> "r" + it.id }) { k, it -> Box(Modifier.animateItem(fadeInSpec = tween(Mo.SMALL, easing = Mo.Out), placementSpec = tween(Mo.MEDIUM, easing = Mo.Out), fadeOutSpec = tween(Mo.TAP, easing = Mo.Out))) { ChatLine(it, statuses[it.id], nav, close, Modifier.rise(after + 1 + k, shown)) }}
                     }
                 } else {
-                    item { Label("Recents", Modifier.rise(after, shown)) }
+                    item { Label("Chats", Modifier.rise(after, shown)) }
                     itemsIndexed(recent, key = { _, it -> "r" + it.id }) { k, it -> Box(Modifier.animateItem(fadeInSpec = tween(Mo.SMALL, easing = Mo.Out), placementSpec = tween(Mo.MEDIUM, easing = Mo.Out), fadeOutSpec = tween(Mo.TAP, easing = Mo.Out))) { ChatLine(it, statuses[it.id], nav, close, Modifier.rise(after + 1 + k, shown)) }}
                 }
                 // the list is cut (Settings → Side menu → Recent chats): the next ones open right here, like in Claude
@@ -136,23 +146,36 @@ fun AlmostDrawer(nav: Nav, shown: Boolean, close: () -> Unit) {
                 .padding(start = 16.dp, end = 16.dp, top = 40.dp, bottom = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (prefs.drawerSearch) {
-                Row(
-                    Modifier.weight(1f).height(56.dp).clip(CircleShape).background(c.surface).border(1.dp, c.border, CircleShape)
-                        .tap(scale = 0.98f) { SearchHandoff.pending = true; go(Route.Recents) }.padding(horizontal = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) { Ico(Ic.Search, tint = c.textDim, size = 21.dp); Spacer(Modifier.width(12.dp)); Txt("Search", size = 17.sp, color = c.textDim) }
-                Spacer(Modifier.width(10.dp))
-            } else Spacer(Modifier.weight(1f))
+            // as in ChatGPT: a new chat on the left under the thumb, search and settings together on the right
             Row(
-                Modifier.height(56.dp).clip(CircleShape).background(c.text).tap { go(Route.Home) }.padding(horizontal = 20.dp),
+                Modifier.height(56.dp).clip(CircleShape).background(c.text).tap { go(Route.Home) }.padding(start = 18.dp, end = 22.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Ico(Ic.Edit, tint = c.bg, size = 21.dp)
-                if (!prefs.drawerSearch) { Spacer(Modifier.width(10.dp)); Txt("New chat", size = 17.sp, color = c.bg, weight = FontWeight.Medium) }
+                Spacer(Modifier.width(10.dp))
+                Txt("New chat", size = 17.sp, color = c.bg, weight = FontWeight.Medium, maxLines = 1)
+            }
+            Spacer(Modifier.weight(1f))
+            Row(Modifier.height(56.dp).clip(CircleShape).background(c.surface), verticalAlignment = Alignment.CenterVertically) {
+                if (prefs.drawerSearch) Box(Modifier.size(56.dp).clip(CircleShape).tap { SearchHandoff.pending = true; go(Route.Recents) }, contentAlignment = Alignment.Center) {
+                    Ico(Ic.Search, tint = c.text, size = 23.dp, contentDescription = app.ocmobile.data.I18n.t("Search"))
+                }
+                Box(Modifier.size(56.dp).clip(CircleShape).tap { go(Route.Settings) }, contentAlignment = Alignment.Center) {
+                    Ico(Ic.Settings, tint = c.text, size = 23.dp, contentDescription = app.ocmobile.data.I18n.t("Settings"))
+                }
             }
         }
     }
+}
+
+/**
+ * The new screen is built under the menu first and the menu slides away after two frames, as in Claude: closing
+ * first and building the screen during the slide cost the slide its frames, and the home screen flashed between.
+ */
+private fun closeAfterSwap(close: () -> Unit) {
+    // the system's frame clock, not the row's: the row that was tapped may leave the list before the frames pass
+    val ch = android.view.Choreographer.getInstance()
+    ch.postFrameCallback { ch.postFrameCallback { close() } }
 }
 
 /** A row rises 8 dp into place and fades in when the menu opens; the first eight go one after another. */
@@ -171,36 +194,24 @@ private fun Modifier.rise(index: Int, shown: Boolean): Modifier = composed {
 private fun Label(text: String, modifier: Modifier = Modifier) =
     Txt(text, modifier.padding(start = 24.dp, top = 18.dp, bottom = 8.dp), size = 14.sp, color = Oc.c.textDim, weight = FontWeight.Medium)
 
-/** A round button outlined with a 1px line. */
-@Composable
-private fun LineButton(icon: ImageVector, description: String, onClick: () -> Unit) {
-    val c = Oc.c
-    Box(Modifier.size(48.dp).clip(CircleShape).border(1.dp, c.border, CircleShape).tap(onClick = onClick), contentAlignment = Alignment.Center) {
-        Ico(icon, tint = c.text, size = 22.dp, contentDescription = description)
-    }
-}
-
 /** A section of the menu: a line icon and the name. */
 @Composable
 private fun Line(label: String, icon: ImageVector, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val c = Oc.c
     Row(
         modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).tap(scale = 0.98f, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = if (Graph.prefs.drawerCompact) 6.dp else 8.dp),
+            .padding(horizontal = 12.dp, vertical = if (Graph.prefs.drawerCompact) 9.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // the icon sits in a ring with a 1px line: a big, easy target that still stays flat
-        Box(Modifier.size(42.dp).clip(CircleShape).border(1.dp, c.border, CircleShape), contentAlignment = Alignment.Center) {
-            Ico(icon, tint = c.text, size = 21.dp)
-        }
-        Spacer(Modifier.width(16.dp))
-        Txt(label, Modifier.weight(1f), size = 18.sp, weight = FontWeight.Medium)
-        Ico(Ic.ChevronRight, tint = c.textDim, size = 18.dp)
+        // large, as in ChatGPT: the places of the app read as headings over the list of chats
+        Ico(icon, tint = c.text, size = 26.dp)
+        Spacer(Modifier.width(18.dp))
+        Txt(label, Modifier.weight(1f), size = 23.sp, weight = FontWeight.Medium, maxLines = 1)
     }
 }
 
 @Composable
-private fun ChatLine(s: Session, status: String?, nav: Nav, close: () -> Unit, modifier: Modifier = Modifier) {
+private fun ChatLine(s: Session, status: String?, nav: Nav, close: () -> Unit, modifier: Modifier = Modifier, pinnedRow: Boolean = false) {
     val c = Oc.c
     var actions by remember { mutableStateOf(false) }
     val current = (nav.current as? Route.Chat)?.id == s.id
@@ -208,13 +219,13 @@ private fun ChatLine(s: Session, status: String?, nav: Nav, close: () -> Unit, m
     Row(
         modifier.padding(horizontal = 12.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
             .background(if (current || actions) c.surfaceHigh else Color.Transparent)
-            .tap(scale = 1f, onLongClick = { actions = true }) { close(); nav.openChat(s.id) }
-            .padding(horizontal = 14.dp, vertical = if (Graph.prefs.drawerCompact) 11.dp else 15.dp),
+            .tap(scale = 1f, onLongClick = { actions = true }) { nav.openChatInstant(s.id); closeAfterSwap(close) }
+            .padding(horizontal = 12.dp, vertical = if (Graph.prefs.drawerCompact) 11.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Start,
     ) {
         SessionActionsMenu(s, actions) { actions = false }
-        if (Graph.prefs.drawerChatIcons) {
+        if (Graph.prefs.drawerChatIcons && pinnedRow) {
             Ico(
                 when (ChatKind.of(s)) {
                     ChatKind.Code -> Ic.Code
@@ -238,7 +249,10 @@ private fun ChatLine(s: Session, status: String?, nav: Nav, close: () -> Unit, m
             }
         }
         val done = s.id in Graph.chats.doneUnseen.collectAsState().value
-        if (Graph.prefs.drawerStatus && (needs || status != null || done)) {
+        if (!(Graph.prefs.drawerStatus && (needs || status != null || done))) {
+            Spacer(Modifier.width(12.dp))
+            Txt(app.ocmobile.ui.components.whenShort(s.time.updated.takeIf { it > 0 } ?: s.time.created), size = 13.sp, color = c.textDim, maxLines = 1, raw = true)
+        } else {
             Spacer(Modifier.width(12.dp))
             if (needs) Box(Modifier.size(9.dp).clip(CircleShape).background(c.text))
             else WorkDot(working = status != null && !done, size = 9.dp)

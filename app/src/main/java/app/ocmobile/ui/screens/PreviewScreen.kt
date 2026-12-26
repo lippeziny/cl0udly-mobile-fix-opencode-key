@@ -43,6 +43,9 @@ import app.ocmobile.api.str
 import app.ocmobile.data.PhoneBridge
 import app.ocmobile.ui.Nav
 import app.ocmobile.ui.components.IconBtn
+import app.ocmobile.ui.components.Ico
+import app.ocmobile.ui.components.tap
+import androidx.compose.foundation.border
 import app.ocmobile.ui.components.Pill
 import app.ocmobile.ui.components.TopBar
 import app.ocmobile.ui.components.Txt
@@ -71,7 +74,8 @@ fun PreviewScreen(url: String, sessionId: String?, nav: Nav) {
     var title by remember { mutableStateOf(label(url)) }
     var loading by remember { mutableStateOf(true) }
     var failed by remember { mutableStateOf<String?>(null) }
-    var reloads by remember { mutableStateOf(0) }
+    var broken by remember { mutableStateOf<String?>(null) }
+    var menu by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf(0) }
     var canBack by remember { mutableStateOf(false) }
     var canForward by remember { mutableStateOf(false) }
@@ -85,25 +89,60 @@ fun PreviewScreen(url: String, sessionId: String?, nav: Nav) {
             e.type == "file.edited" || (e.type == "message.part.updated" && e.props.obj("part")?.let { p ->
                 p.str("tool") in setOf("edit", "write", "apply_patch", "patch", "multiedit") && p.obj("state")?.str("status") == "completed"
             } == true)
-        }.debounce(700).collect { web?.reload(); reloads++ }
+        }.debounce(700).collect { broken = null; web?.reload() }
+    }
+    fun external() { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(web?.url ?: url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+    // a picture of the running page for its card in the chat
+    if (!browsing && url.contains(":${PhoneBridge.PORT}/")) LaunchedEffect(web, loading) {
+        val w = web ?: return@LaunchedEffect
+        if (loading) return@LaunchedEffect
+        kotlinx.coroutines.delay(1_200)
+        val guest = Uri.parse(url).path.orEmpty().removePrefix("/preview/").substringAfter('/')
+        app.ocmobile.ui.components.OutFiles.host("/$guest")?.let { f -> if (app.ocmobile.ui.components.PageShots.of(f) == null) app.ocmobile.ui.components.PageShots.take(w, f) }
     }
     BackHandler(canBack) { web?.goBack() }
+    // <input type=file> on the page: the system picker, as in Chrome (a game's "Choose ZIP" did nothing before)
+    var pickFor by remember { mutableStateOf<android.webkit.ValueCallback<Array<Uri>>?>(null) }
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
+        pickFor?.onReceiveValue(android.webkit.WebChromeClient.FileChooserParams.parseResult(r.resultCode, r.data)); pickFor = null
+    }
     DisposableEffect(Unit) { onDispose { web?.destroy() } }
 
     Column(Modifier.fillMaxSize().screenBackdrop("PreviewScreen1")) {
-        TopBar(title, left = { IconBtn(if (browsing) Ic.Close else Ic.Back, { nav.pop() }) }, right = {
+        if (browsing) TopBar(title, left = { IconBtn(Ic.Close, { nav.pop() }) }, right = {
             IconBtn(Ic.Refresh, { failed = null; web?.reload() })
-            IconBtn(Ic.External, { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(web?.url ?: url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } })
+            IconBtn(Ic.External, { external() })
+        }) else TopBar(null, left = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                IconBtn(Ic.Back, { nav.pop() })
+                Txt(title, Modifier.weight(1f, fill = false).padding(start = 4.dp), size = 17.sp, weight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1)
+            }
+        }, right = {
+            // the same joined pill as in the chat's top bar
+            Row(Modifier.clip(CircleShape).background(c.surfaceHigh.copy(alpha = 0.7f)).border(1.dp, c.border, CircleShape), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(48.dp).clip(CircleShape).tap { failed = null; broken = null; web?.reload() }, contentAlignment = Alignment.Center) { Ico(Ic.Refresh, size = 20.dp, contentDescription = app.ocmobile.data.I18n.t("Reload")) }
+                Box(Modifier.size(48.dp).clip(CircleShape).tap { menu = true }, contentAlignment = Alignment.Center) { Ico(Ic.More, size = 22.dp, contentDescription = app.ocmobile.data.I18n.t("More")) }
+                if (menu) app.ocmobile.ui.components.FloatMenu({ menu = false }, listOfNotNull(
+                    app.ocmobile.ui.components.FloatItem("Open in browser", Ic.External) { external() },
+                    if (sessionId != null) app.ocmobile.ui.components.FloatItem("Publish on the web", Ic.Globe) {
+                        Graph.scope.launch { runCatching { Graph.chats.send(ctx, sessionId, "Publish this site to GitHub Pages (create the repo if needed) and send me the link.", emptyList()) } }
+                        nav.pop()
+                    } else null,
+                ))
+            }
         })
         // a thin line that fills as the page loads, then becomes the usual divider
-        Box(Modifier.fillMaxWidth().height(2.dp).background(c.border)) {
-            if (loading) Box(Modifier.fillMaxWidth((progress.coerceIn(8, 100)) / 100f).height(2.dp).background(c.accent))
+        Box(Modifier.fillMaxWidth().height(2.dp).background(if (browsing) c.border else androidx.compose.ui.graphics.Color.Transparent)) {
+            if (loading) Box(Modifier.fillMaxWidth((progress.coerceIn(8, 100)) / 100f).height(2.dp).background(c.text))
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { cx ->
                     WebView(cx).apply {
+                        // without a size of its own the page is measured as "as tall as its content": anything built on
+                        // 100% or 100vh (most games) came out zero high, a black screen with the game running unseen
+                        layoutParams = android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
                         settings.loadWithOverviewMode = true
@@ -117,7 +156,21 @@ fun PreviewScreen(url: String, sessionId: String?, nav: Nav) {
                         overScrollMode = android.view.View.OVER_SCROLL_NEVER
                         isVerticalScrollBarEnabled = false
                         webChromeClient = object : android.webkit.WebChromeClient() {
+                            override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
+                                // only the page's own crashes, not a missing favicon or a warning
+                                if (!browsing && broken == null && m.messageLevel() == android.webkit.ConsoleMessage.MessageLevel.ERROR && m.message().startsWith("Uncaught")) // i18n-ignore
+                                    broken = m.message().take(300) + "\n" + m.sourceId().substringAfterLast('/') + ":" + m.lineNumber()
+                                return false
+                            }
                             override fun onProgressChanged(view: WebView, p: Int) { if (progress != p) progress = p }
+                            override fun onShowFileChooser(view: WebView, cb: android.webkit.ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                                pickFor?.onReceiveValue(null); pickFor = cb
+                                return runCatching { picker.launch(params.createIntent()) }.isSuccess.also { if (!it) pickFor = null }
+                            }
+                        }
+                        // a file the page offers to download goes to the phone's browser, which saves it
+                        setDownloadListener { u, _, _, _, _ ->
+                            if (u.startsWith("http")) runCatching { cx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                         }
                         webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(view: WebView, req: WebResourceRequest): Boolean {
@@ -127,12 +180,8 @@ fun PreviewScreen(url: String, sessionId: String?, nav: Nav) {
                                     runCatching { cx.startActivity(Intent(Intent.ACTION_VIEW, req.url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                                     return true
                                 }
-                                if (browsing) return false
-                                val h = req.url.host ?: return false
-                                if (h == "127.0.0.1" || h == "localhost") return false
-                                // other links go to the external browser, the preview stays on the project
-                                runCatching { cx.startActivity(Intent(Intent.ACTION_VIEW, req.url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                                return true
+                                // web links open right here like in a browser, back comes back to the project
+                                return false
                             }
                             override fun onPageStarted(view: WebView, u: String?, favicon: Bitmap?) { loading = true; progress = 0 }
                             override fun doUpdateVisitedHistory(view: WebView, u: String?, isReload: Boolean) { canBack = view.canGoBack(); canForward = view.canGoForward() }
@@ -171,16 +220,24 @@ fun PreviewScreen(url: String, sessionId: String?, nav: Nav) {
             Txt(Uri.parse(web?.url ?: url).host.orEmpty().removePrefix("www."), Modifier.weight(1f).padding(horizontal = 8.dp), size = 13.sp, color = c.textDim, maxLines = 1, align = androidx.compose.ui.text.style.TextAlign.Center)
             IconBtn(Ic.Share, { runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, web?.url ?: url), null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }, iconSize = 21.dp)
         }
-        if (sessionId != null && !browsing) Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(if (reloads > 0) c.ok else c.textDim))
-            Spacer(Modifier.size(8.dp))
-            Txt(if (reloads > 0) "Live · reloaded $reloads×" else "Live · reloads when OpenCode edits files", Modifier.weight(1f), size = 13.sp, color = c.textDim, maxLines = 1)
-            // one button: ask the agent to publish the site and send the link
-            Pill("Publish", {
-                scope.launch { runCatching { Graph.chats.send(ctx, sessionId, "Publish this site to GitHub Pages (create the repo if needed) and send me the link.", emptyList()) } }
-                nav.pop()
-            })
+        // the page itself reported an error: the cloud offers to have it fixed, with the error already in the message
+        if (!browsing) androidx.compose.animation.AnimatedVisibility(broken != null && sessionId != null) {
+            val err = remember { mutableStateOf("") }.apply { broken?.let { value = it } }.value
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (Oc.look.id == "cloud") { app.ocmobile.ui.components.MiniCloudIcon(30.dp, app.ocmobile.ui.components.MiniMood.Rain); Spacer(Modifier.size(12.dp)) }
+                Column(Modifier.weight(1f)) {
+                    Txt("Something broke on this page", size = 15.sp, maxLines = 1)
+                    Txt(err.substringBefore('\n'), size = 13.sp, color = c.textDim, maxLines = 1, raw = true)
+                }
+                Spacer(Modifier.size(10.dp))
+                Pill("Fix it", {
+                    val text = app.ocmobile.data.I18n.t("The page shows an error, fix it:") + "\n" + err
+                    if (sessionId != null) Graph.scope.launch { runCatching { Graph.chats.send(Graph.app, sessionId, text, emptyList()) }.onFailure { Graph.chats.toasts.tryEmit(it.message ?: "Send failed") } }
+                    nav.pop()
+                })
+            }
         }
+        if (!browsing) Spacer(Modifier.navigationBarsPadding())
     }
 }
 
@@ -190,7 +247,7 @@ private fun label(u: String): String {
     else "${uri.host}:${uri.port}${uri.path.orEmpty().takeIf { it != "/" }.orEmpty()}"
 }
 
-/** What from the chat can be opened in the preview: dev server addresses from output and written .html files. */
+/** What from the chat can be opened in the preview: the addresses of dev servers in its output. */
 fun previewTargets(chat: app.ocmobile.data.Chat): List<Pair<String, String>> {
     val out = LinkedHashMap<String, String>()
     val re = Regex("""https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0):(\d{2,5})(/[^\s"'`)\]<>]*)?""")
@@ -201,11 +258,6 @@ fun previewTargets(chat: app.ocmobile.data.Chat): List<Pair<String, String>> {
             re.findAll(text).forEach { mt ->
                 val port = mt.groupValues[1]
                 if (port != "4096" && port != "${PhoneBridge.PORT}") out.putIfAbsent("localhost:$port", "http://127.0.0.1:$port" + mt.groupValues[2])
-            }
-            if (p.type == "tool" && p.raw.str("tool") in setOf("write", "edit", "apply_patch")) {
-                st?.obj("input")?.str("filePath")?.takeIf { it.endsWith(".html") || it.endsWith(".htm") }?.let { f ->
-                    out.putIfAbsent(f.substringAfterLast('/'), PhoneBridge.previewUrl(f))
-                }
             }
         }
     }

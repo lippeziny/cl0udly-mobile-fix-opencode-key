@@ -11,14 +11,29 @@ import androidx.compose.runtime.setValue
  * without a translation stays English; tools/i18n_check.py lists those. The computer has the same.
  */
 object I18n {
-    /** "system", "en", "ru", "pt" or "id". Changing it repaints every text at once. */
+    /** "system", "en", "ru", "pt", "id" or "zh". Changing it repaints every text at once. */
     var lang by mutableStateOf("system")
 
+    /** The languages that come with the app besides English. */
+    val builtin = listOf("ru", "pt", "id", "zh")
+
+    /** Languages made in a chat (LangMaker): code → its name in itself. */
+    var custom by mutableStateOf<Map<String, String>>(emptyMap())
+
+    /** Bumped when a made language's files change, so every text is looked up again. */
+    private var rev by mutableStateOf(0)
+
     /** The languages the app speaks besides English. */
-    val supported = listOf("ru", "pt", "id")
+    val supported: List<String> get() = builtin + custom.keys
 
     /** The language in use: the chosen one, or the phone's own when it is one of [supported]; else "en". */
-    val code: String get() = (if (lang == "system") java.util.Locale.getDefault().language else lang).takeIf { it in supported } ?: "en"
+    val code: String get() { rev; return (if (lang == "system") java.util.Locale.getDefault().language else lang).takeIf { it in supported } ?: "en" }
+
+    /** A made language's files changed: drop what was read from them. */
+    fun reload() {
+        dicts.clear(); otherPatterns.clear(); synchronized(cache) { cache.clear() }
+        rev++
+    }
 
     val ru: Boolean get() = code == "ru"
 
@@ -32,7 +47,8 @@ object I18n {
 
     private fun lines(name: String): List<String> = runCatching { open(name).bufferedReader().readLines() }.getOrDefault(emptyList())
 
-    private fun open(name: String): java.io.InputStream = app.ocmobile.Graph.app.assets.open("i18n/$name")
+    private fun open(name: String): java.io.InputStream =
+        LangMaker.file(name)?.inputStream() ?: app.ocmobile.Graph.app.assets.open("i18n/$name")
 
 
     private val otherPatterns = java.util.concurrent.ConcurrentHashMap<String, List<Pair<Regex, String>>>()
@@ -53,7 +69,7 @@ object I18n {
         if (core.length != s.length && core.length >= 2) dict(c)[core]?.let { return s.substring(0, s.indexOf(core)) + it + s.substring(s.indexOf(core) + core.length) }
         val key = c + "\u0000" + s
         synchronized(cache) { cache[key]?.let { return it } }
-        val out = patterns(c).firstNotNullOfOrNull { (re, to) -> re.find(s)?.let { m -> re.replace(s, to).takeIf { m.value.isNotEmpty() } } } ?: s
+        val out = patterns(c).firstNotNullOfOrNull { (re, to) -> re.find(s)?.let { m -> runCatching { re.replace(s, to) }.getOrNull()?.takeIf { m.value.isNotEmpty() } } } ?: s
         synchronized(cache) { cache[key] = out }
         return out
     }

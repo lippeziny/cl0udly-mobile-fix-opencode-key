@@ -78,7 +78,8 @@ import app.ocmobile.ui.theme.lookBackdrop
  */
 
 @Composable
-fun UsageRing(chat: Chat?, nav: Nav) {
+/** [bare]: inside a shared pill (the chat's top right in cl0udly), so no circle of its own. */
+fun UsageRing(chat: Chat?, nav: Nav, bare: Boolean = false) {
     val c = Oc.c
     val look = Oc.look.id
     val snap by Graph.usage.snapshot.collectAsState()
@@ -91,7 +92,7 @@ fun UsageRing(chat: Chat?, nav: Nav) {
             Txt("[${(f * 100).toInt()}%]", size = 14.sp, family = Oc.mono, color = col)
         }
         "kimi", "cloud" -> Box(
-            Modifier.size(48.dp).clip(CircleShape).background(c.surfaceHigh.copy(alpha = 0.7f)).border(1.dp, c.border, CircleShape).tap(onClick = onClick),
+            Modifier.size(48.dp).clip(CircleShape).then(if (bare) Modifier else Modifier.background(c.surfaceHigh.copy(alpha = 0.7f)).border(1.dp, c.border, CircleShape)).tap(onClick = onClick),
             contentAlignment = Alignment.Center,
         ) { Ring(f, col, Modifier.size(22.dp), 3.dp) }
         else -> Box(Modifier.size(44.dp).clip(CircleShape).tap(onClick = onClick), contentAlignment = Alignment.Center) {
@@ -222,12 +223,14 @@ private fun UsagePanel(chat: Chat?, nav: Nav, onDismiss: () -> Unit) {
         val tools = ContextUsage.tools(pid, mid, chat.directory)
         ctx = ContextUsage.compute(chat.messages.toList(), tools, window, chat.directory)
     }
+    val name = snap.planName.ifEmpty { "Your limits" }
     val plan = when {
-        snap.officialAt != null -> "OpenCode Go, from opencode.ai"
-        prefs.limitProviders.contains("opencode-go") -> "OpenCode Go, estimated"
-        else -> "Your limits, estimated"
+        snap.source.isNotEmpty() -> app.ocmobile.data.I18n.t("$name, from ${snap.source}")
+        snap.fiveHour.limit > 0 || snap.week.limit > 0 || snap.month.limit > 0 -> app.ocmobile.data.I18n.t("$name, estimated")
+        else -> app.ocmobile.data.I18n.t("$name, no limits to show")
     }
-    val windows = listOf("5-hour limit" to snap.fiveHour, "Weekly · all models" to snap.week, "Monthly" to snap.month)
+    // windows the plan doesn't have (or a plan without numbers of its own) are left out instead of an empty bar
+    val windows = listOf("5-hour limit" to snap.fiveHour, "Weekly, all models" to snap.week, "Monthly" to snap.month).filter { it.second.limit > 0 }
 
     val shape: Shape = when (look) {
         "terminal" -> RectangleShape
@@ -261,7 +264,7 @@ private fun UsagePanel(chat: Chat?, nav: Nav, onDismiss: () -> Unit) {
                             "kimi", "cloud" -> Txt("Usage", Modifier.weight(1f), size = 20.sp, weight = FontWeight.SemiBold)
                             "notebook" -> androidx.compose.material3.Text(app.ocmobile.data.I18n.t("Usage so far"), Modifier.weight(1f), fontSize = 20.sp, fontFamily = Oc.reply, fontStyle = FontStyle.Italic, color = c.text)
                             "claude" -> Heading("Usage", Modifier.weight(1f), size = 20.sp)
-                            else -> Label("Plan usage limits · $plan", Modifier.weight(1f), size = 14.sp, color = c.textDim)
+                            else -> Label("Plan usage limits, $plan", Modifier.weight(1f), size = 14.sp, color = c.textDim)
                         }
                         Label(if (look == "terminal") "all →" else "See all →", Modifier.clip(CircleShape).tap { onDismiss(); nav.push(Route.Usage) }.padding(6.dp), size = 14.sp)
                     }
@@ -317,7 +320,7 @@ private fun LimitRow(label: String, w: UsageWindow) {
     if (look == "terminal") {
         val n = 18; val filled = (f * n).toInt()
         Txt("%-8s".format(label.substringBefore(" ").replace("-hour", "h").lowercase()) + "█".repeat(filled) + "░".repeat(n - filled) + "  %3d%%".format((f * 100).toInt()), size = 13.sp, family = Oc.mono, color = col, maxLines = 1)
-        Txt("        " + listOfNotNull(Fmt.spent(w), resets(w).lowercase()).joinToString(" · "), size = 12.sp, family = Oc.mono, color = c.textDim, maxLines = 1)
+        Txt("        " + listOfNotNull(Fmt.spent(w), resets(w).lowercase()).joinToString(", "), size = 12.sp, family = Oc.mono, color = c.textDim, maxLines = 1)
         return
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -364,7 +367,7 @@ private fun ContextBlock(chat: Chat?, ctx: ContextInfo?) {
             "kimi", "cloud" -> Txt("Context", Modifier.weight(1f), size = 18.sp, weight = FontWeight.SemiBold)
             else -> Label("Context window", Modifier.weight(1f), size = 14.sp, color = c.textDim)
         }
-        if (ctx != null && ctx.window > 0) Label("${k(ctx.used)} / ${k(ctx.window)} · ${(ctx.fraction * 100).toInt()}%", size = 13.sp, color = c.textDim)
+        if (ctx != null && ctx.window > 0) Label("${k(ctx.used)} / ${k(ctx.window)}, ${(ctx.fraction * 100).toInt()}%", size = 13.sp, color = c.textDim)
     }
     Spacer(Modifier.height(12.dp))
     when {

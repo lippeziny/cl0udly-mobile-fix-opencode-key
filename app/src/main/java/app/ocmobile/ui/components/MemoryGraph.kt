@@ -59,7 +59,7 @@ class MemNode(val id: String, val label: String, val kind: Int, val file: File?)
 
 class MemGraph(val nodes: List<MemNode>, val links: List<Pair<Int, Int>>) {
     private val near = Array(nodes.size) { mutableListOf<Int>() }.also { a -> links.forEach { (i, j) -> a[i] += j; a[j] += i } }
-    fun neighbours(i: Int): List<Int> = near[i]
+    fun neighbours(i: Int): List<Int> = near.getOrNull(i).orEmpty()
 
     /** One step of the layout; returns how much it moved, so the loop can rest once it's still. */
     /** 1 = moving freely, 0 = frozen. A drag or a new fact warms it up again. */
@@ -244,7 +244,12 @@ fun MemoryGraphView(
     LaunchedEffect(rev) {
         val seen = runCatching { seenFile.readLines().toMutableSet() }.getOrDefault(mutableSetOf())
         val first = !seenFile.exists()
-        graph = MemGraph.read(dir, graph, seen, first).also { it.heat = if (graph == null) 1f else 0.5f }
+        val old = graph?.nodes?.getOrNull(selected)?.id
+        val next = MemGraph.read(dir, graph, seen, first).also { it.heat = if (graph == null) 1f else 0.5f }
+        // the memory changed under the page: the lit dot is another number now, or gone (#41, #42)
+        selected = if (old == null) -1 else next.nodes.indexOfFirst { it.id == old }
+        graph = next
+        if (old != null && selected < 0) onSelect(null)
         if (graph!!.nodes.any { it.born > 0 && System.currentTimeMillis() - it.born < 1000 }) onNew()
         runCatching { seenFile.parentFile?.mkdirs(); seenFile.writeText(seen.joinToString("\n")) }
         wake++
@@ -316,11 +321,11 @@ fun MemoryGraphView(
                                 if (ch.previousPressed.not()) {
                                     start = ch.position; moved = false
                                     grab = hit(ch.position)
-                                    if (grab >= 0) { g?.nodes?.get(grab)?.held = true; if (!running[0]) wake++ }
+                                    if (grab >= 0) { g?.nodes?.getOrNull(grab)?.held = true; if (!running[0]) wake++ }
                                 } else if (ch.positionChanged()) {
                                     val d = ch.position - ch.previousPosition
                                     if ((ch.position - start).getDistance() > 8f) moved = true
-                                    if (grab >= 0 && g != null) { val n = g.nodes[grab]; n.x += d.x / scale; n.y += d.y / scale; if (!running[0]) wake++ }
+                                    if (g != null && grab in g.nodes.indices) { val n = g.nodes[grab]; n.x += d.x / scale; n.y += d.y / scale; if (!running[0]) wake++ }
                                     else pan += d
                                     tick++
                                 }
@@ -345,7 +350,7 @@ fun MemoryGraphView(
             tick // redraw on every layout step
             val g = graph ?: return@Canvas
             val now = System.currentTimeMillis()
-            val sel = selected
+            val sel = if (selected in g.nodes.indices) selected else -1
             val lit = if (sel >= 0) (g.neighbours(sel) + sel).toSet() else emptySet()
             // how far each node has come out: the near ones start first, each eases out over 40% of the wave
             val a0 = appear.value

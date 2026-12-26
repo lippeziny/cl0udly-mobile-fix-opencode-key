@@ -1,3 +1,8 @@
 <resources>
     <string name="app_name">cl0udly</string>
+    <string name="widget_small">Small</string>
+    <string name="widget_wide">Wide</string>
+    <string name="widget_large">Large</string>
+    <string name="widget_setup">Widget settings</string>
+    <string name="widget_about">A widget your agent makes. Tell cl0udly what you want to see.</string>
 </resources>

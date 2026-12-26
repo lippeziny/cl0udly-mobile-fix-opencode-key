@@ -165,7 +165,8 @@ fun ChartBlock(src: String, done: Boolean) {
     val ok = done && spec.series.isNotEmpty() && spec.x.isNotEmpty()
     RichCard(Ic.Chart, spec.title ?: if (done) null else "Drawing a chart…") {
         AnimatedContent(ok, label = "chart", transitionSpec = { fadeIn(tween(Mo.MEDIUM, easing = Mo.Out)) togetherWith fadeOut(tween(Mo.SMALL, easing = Mo.Out)) }) { ready ->
-            if (!ready) DrawingArea(picture = false)
+            // the reply may have been written anew under the same card: the old picture fades with nothing to draw
+            if (!ready || spec.series.isEmpty() || spec.x.isEmpty()) DrawingArea(picture = false)
             else Column {
                 val colors = if (spec.series.size == 1) listOf(c.accent) else SERIES
                 if (spec.type == "pie") PieChart(spec, colors) else AxisChart(spec, colors)

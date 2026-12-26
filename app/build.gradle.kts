@@ -15,10 +15,11 @@ android {
         // and with targetSdk >= 29 Android forbids exec from app_data_file (same as Termux).
         // The APK is distributed as a file, not through Play.
         targetSdk = 28
-        versionCode = 14
-        versionName = "0.0.3 beta-4"
+        versionCode = 22
+        versionName = "0.0.4 beta-6"
         // -Pabi=armeabi-v7a: a build for 32-bit phones without proot, it only connects to a computer
         ndk { abiFilters += (findProperty("abi") as String? ?: "arm64-v8a") }
+        buildConfigField("boolean", "DEMO", "false")
     }
 
     // targetSdk 28: see above; not an error for an APK outside Play
@@ -34,6 +35,15 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // No own key yet: sign with the debug key so the APK installs on the phone.
             signingConfig = signingConfigs.getByName("debug")
+        }
+        // Ad build: installs next to the real app, filled with demo chats and memory, talks to promo-almost/demo-server
+        create("demo") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".demo"
+            // run-as works: the recording script puts drafts and settings straight into its prefs
+            isDebuggable = true
+            matchingFallbacks += "release"
+            buildConfigField("boolean", "DEMO", "true")
         }
     }
 

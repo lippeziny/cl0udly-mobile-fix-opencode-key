@@ -73,12 +73,18 @@ import kotlinx.coroutines.launch
 
 /** Saves the OpenCode account key on the server: it works for both Zen and Go. */
 suspend fun connectAccount(key: String, method: String) {
+    // on a slow phone the server may still be starting (#39): wait for it rather than fail on the first try
+    if (!Graph.devices.isRemote) kotlinx.coroutines.withTimeoutOrNull(120_000) { while (Graph.api.healthVersion() == null) delay(1_500) }
     Graph.api.setApiKey("opencode", key)
     runCatching { Graph.api.setApiKey("opencode-go", key) }
-    runCatching { Graph.api.disposeAll() }
+    // signing in again brings back what was disconnected by hand
+    runCatching { app.ocmobile.data.CustomProviders.enable("opencode") }
+    runCatching { app.ocmobile.data.CustomProviders.enable("opencode-go") }
     Graph.prefs.signedIn = method
     Graph.prefs.loginSeen = true
-    runCatching { Graph.catalog.refresh() }
+    // the key is saved; reloading the model list may take a slow server minutes and must not hold the screen
+    val reload = Graph.scope.launch { runCatching { Graph.api.disposeAll() }; runCatching { Graph.catalog.refresh() } }
+    kotlinx.coroutines.withTimeoutOrNull(20_000) { reload.join() }
 }
 
 /** Sign-in screen: free models through a GitHub or Google account (or Groq/OpenRouter), no subscription. */

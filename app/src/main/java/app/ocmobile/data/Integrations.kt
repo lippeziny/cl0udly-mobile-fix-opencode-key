@@ -63,12 +63,37 @@ object Integrations {
 
     fun stop(id: String) { running.remove(id)?.let { p -> p.destroy(); if (p.isAlive) p.destroyForcibly() } }
 
+    fun restart(i: Integration) { stop(i.id); start(i) }
+
+    /**
+     * The agent changed an integration and asks to start it again: it leaves an empty file `restart` in the folder.
+     * Only one that was filled in before (or needs nothing) starts; new ones wait for you to press Start.
+     */
+    suspend fun watch() {
+        while (true) {
+            // only a working agent leaves the mark: look often then, rarely while the phone is idle
+            kotlinx.coroutines.delay(if (Graph.chats.statuses.value.isEmpty()) 12_000 else 3_000)
+            runCatching {
+                root.listFiles()?.forEach { d ->
+                    val mark = File(d, "restart")
+                    if (!mark.isFile) return@forEach
+                    mark.delete()
+                    val i = all().firstOrNull { it.id == d.name } ?: return@forEach
+                    val v = values(i)
+                    if (i.settings.any { v[it.key].isNullOrBlank() } && !isRunning(i.id)) return@forEach
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { restart(i) }
+                    Graph.chats.toasts.tryEmit("${i.name}: " + I18n.t("restarted"))
+                }
+            }
+        }
+    }
+
     fun log(i: Integration): String = runCatching { File(i.dir, "integration.log").readText().takeLast(4000) }.getOrDefault("")
 
     /** The skill that tells the agent how integrations look, so "make me a Telegram bot" ends in one that shows here. */
     fun installSkill() = runCatching {
         val f = File(Graph.paths.host("/root/.config/opencode/skill/cl0udly-integrations"), "SKILL.md") // i18n-ignore
-        if (f.exists() && f.readText().contains("format: 1")) return@runCatching
+        if (f.exists() && f.readText().contains("format: 2")) return@runCatching
         f.parentFile.mkdirs(); root.mkdirs()
         f.writeText(SKILL)
     }
@@ -78,7 +103,7 @@ object Integrations {
 name: cl0udly-integrations
 description: Make an integration (Telegram bot, Discord bot, webhook bridge) that cl0udly lists in Settings, starts and stops. Use when asked for a bot or a bridge to a chat service.
 ---
-<!-- format: 1 -->
+<!-- format: 2 -->
 # cl0udly integrations
 
 An integration is a folder in OpenCode's config: `INTEGRATIONS_PATH/<id>/`.
@@ -104,6 +129,6 @@ Talking to the agent (OpenCode HTTP API):
 - `GET /event` is a server-sent event stream if you need live updates.
 These sessions show in cl0udly's chat list like any other, so the user can read and continue them.
 
-Do not start the program yourself: write the folder, then tell the user to open Settings → Integrations, fill in the settings and press Start.
+Do not start the program yourself. A new one: write the folder, then tell the user to open Settings → Integrations, fill in the settings and press Start. One the user has already set up: after changing its code create an empty file `restart` in its folder, and cl0udly restarts it within a few seconds; then check `integration.log` for errors and fix them the same way.
 """.trimIndent().replace("INTEGRATIONS_PATH", "~/.config/opencode/integrations")
 }

@@ -40,13 +40,26 @@ object LiveNotify {
         if (nm.getNotificationChannel(CH_LIVE) == null) nm.createNotificationChannel(NotificationChannel(CH_LIVE, t("Agent at work"), NotificationManager.IMPORTANCE_DEFAULT).apply { setSound(null, null); enableVibration(false) })
         if (nm.getNotificationChannel(CH_ASK) == null) nm.createNotificationChannel(NotificationChannel(CH_ASK, t("Agent needs your OK"), NotificationManager.IMPORTANCE_HIGH).apply { lockscreenVisibility = Notification.VISIBILITY_PUBLIC })
         Graph.scope.launch { Graph.events.events.collect { runCatching { handle(it) } } }
+        // the server's own list of running sessions wins: an "idle" missed while the stream reconnected left
+        // "Writing the answer" up for a chat that had long stopped
+        Graph.scope.launch {
+            Graph.chats.statuses.collect { st ->
+                val now = System.currentTimeMillis()
+                runs.filter { (sid, r) -> sid !in st && now - r.started > 5_000 }.keys.toList().forEach(::done)
+            }
+        }
     }
 
     /** The app is on screen again: progress notifications are no longer needed. */
     fun onForeground() = runs.keys.forEach { nm.cancel(liveId(it)) }
 
     /** The app went to the background: show what's running now. */
-    fun onBackground() = runs.keys.toList().forEach(::show)
+    fun onBackground() {
+        // a task that started while the event stream was reconnecting has no run yet: it was left without a notification
+        Graph.chats.statuses.value.keys.forEach { runs.getOrPut(it) { Run() } }
+        runs.keys.filter { it !in Graph.chats.statuses.value }.forEach { nm.cancel(liveId(it)) }
+        runs.keys.filter { it in Graph.chats.statuses.value }.forEach(::show)
+    }
 
     private fun liveId(sid: String) = 0x4000 + (sid.hashCode() and 0xfff)
     private fun askId(rid: String) = 0x6000 + (rid.hashCode() and 0xfff)
@@ -105,6 +118,7 @@ object LiveNotify {
         tool == "task" -> t("Working with a subagent")
         tool == "todowrite" -> t("Planning the steps")
         tool == "skill" -> t("Using a skill")
+        tool.startsWith("${PhoneBridge.NAME}_app_") -> t("Looking at the app's settings")
         tool.startsWith("${PhoneBridge.NAME}_") -> t("Using the phone")
         else -> t("Using") + " " + tool
     }
@@ -127,7 +141,7 @@ object LiveNotify {
         val counts = listOfNotNull(
             "${r.steps} ${t(if (r.steps == 1) "step" else "steps")}",
             r.files.size.takeIf { it > 0 }?.let { "$it ${t(if (it == 1) "file" else "files")}" },
-        ).joinToString(" · ")
+        ).joinToString(", ")
         val b = Notification.Builder(ctx, CH_LIVE)
             .setSmallIcon(R.drawable.ic_stat).setContentTitle(r.step).setContentText(title).setSubText(counts)
             .setOngoing(true).setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_PROGRESS)
@@ -186,7 +200,7 @@ object LiveNotify {
             val pr = goAsync()
             Graph.scope.launch {
                 try {
-                    if (kind == "stop") { runCatching { Graph.api.abort(sid, dir) }; done(sid) }
+                    if (kind == "stop") { runCatching { Graph.chats.stop(sid) }; done(sid) }
                     else {
                         Graph.chats.permissions.value = Graph.chats.permissions.value.filterNot { it.id == rid }
                         runCatching { Graph.api.replyPermission(rid, dir, kind) }

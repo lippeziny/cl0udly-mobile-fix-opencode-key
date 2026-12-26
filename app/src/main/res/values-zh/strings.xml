@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_small">小</string>
+    <string name="widget_wide">宽</string>
+    <string name="widget_large">大</string>
+    <string name="widget_setup">小组件设置</string>
+    <string name="widget_about">由智能体制作的小组件。告诉 cl0udly 你想看到什么。</string>
+</resources>

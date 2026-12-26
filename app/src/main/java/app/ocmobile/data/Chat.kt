@@ -20,14 +20,27 @@ import kotlinx.serialization.json.jsonObject
 class ChatMessage(val id: String, info: MessageInfo, val key: String = id) {
     var info by mutableStateOf(info)
     val parts = mutableStateListOf<Part>()
+    /** When the first piece of this reply's text reached the phone, for the live tok/s (0: not yet). */
+    var firstDelta = 0L
+    /** For the live tok/s: the time text was coming in, pauses over a second left out (tools running). */
+    var lastDelta = 0L
+    var activeMs = 0L
 
     fun upsertPart(p: Part) {
         val i = parts.indexOfFirst { it.id == p.id }
         if (i >= 0) { parts[i] = p; return }
         // the draft's text and pictures stand in until the server's parts come; each takes its stand-in's place.
         // A picture keeps showing the phone's copy, which is already loaded, so it does not blink.
-        val stand = parts.indexOfFirst { it.id.startsWith("zzzz-local-") && it.type == p.type && p.raw.str("synthetic") != "true" }
+        // a file that is not a picture goes to the server as a synthetic <attached-file> text: it takes the place
+        // of the draft's file with that name, or the file showed twice and its phone-only content:// link went
+        // back to the server on Retry and edits ("URL scheme must be http, https or data")
+        val attached = if (p.type == "text") Attachments.parseAttached(p.text)?.first else null
+        val stand = if (attached != null)
+            parts.indexOfFirst { it.id.startsWith("zzzz-local-") && it.type == "file" && it.raw.str("filename") == attached }
+                .takeIf { it >= 0 } ?: parts.indexOfFirst { it.id.startsWith("zzzz-local-") && it.type == "file" }
+        else parts.indexOfFirst { it.id.startsWith("zzzz-local-") && it.type == p.type && p.raw.str("synthetic") != "true" }
         if (stand < 0) { parts.add(p); return }
+        if (attached != null) { parts[stand] = p; return }
         val preview = parts[stand].raw.str("url")
         parts[stand] = if (p.type == "file" && preview != null) Part(JsonObject(p.raw + ("preview" to JsonPrimitive(preview)))) else p
     }
@@ -69,13 +82,23 @@ class Chat(val id: String, private val api: OpenCodeApi) {
 
     fun dropLocal(id: String) { messages.removeAll { it.id == id } }
 
-    fun truncateFrom(messageId: String) { messages.removeAll { it.id >= messageId } }
+    fun truncateFrom(messageId: String) {
+        messages.removeAll { it.id >= messageId }
+        // the server keeps the newer todo list when you go back: the plan is the last one the remaining messages wrote
+        val last = messages.asReversed().asSequence().flatMap { it.parts.asReversed().asSequence() }
+            .firstOrNull { it.type == "tool" && it.raw.str("tool") == "todowrite" }
+        todos = last?.raw?.obj("state")?.obj("input")?.arr("todos")?.let { parseTodos(it) } ?: emptyList()
+    }
 
     suspend fun load() {
+        if (messages.isEmpty()) loading = true
         try {
             val asked = System.currentTimeMillis()
             val list = api.messages(id, directory, 400)
-            val fresh = list.map { m -> ChatMessage(m.info.id, m.info).also { it.parts.addAll(m.parts) } }
+            // what is on the screen now, read after the wait: replies went on growing while the list was on its way
+            flushDeltas()
+            val shown = messages.associateBy { it.id }
+            val fresh = list.map { m -> merged(m, shown[m.info.id]) }
             val locals = messages.filter { it.id.startsWith("zzzz-local-") }
             // messages the events brought while the list was on its way: the list may be older than them, and
             // dropping them lost a just-sent message's parts
@@ -89,12 +112,40 @@ class Chat(val id: String, private val api: OpenCodeApi) {
             initialIds.clear(); initialIds.addAll(fresh.map { it.id })
             live = true
             loadError = null
+            loading = false
             runCatching { api.todos(id, directory) }.getOrNull()?.let { todos = parseTodos(it) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // the screen closed before the answer: not an error, and nothing to show in red the next time it opens
+            throw e
         } catch (e: Exception) {
+            // the phone's own server is still starting: the chat loads by itself once it is up, no need for an error
+            if (e is java.io.IOException && e !is app.ocmobile.api.ApiException && serverStarting()) return
             loadError = e.message ?: "Could not load the chat"
-        } finally {
             loading = false
         }
+    }
+
+    private fun serverStarting() = !app.ocmobile.Graph.devices.isRemote &&
+        app.ocmobile.Graph.runtime.state.value.let { it is app.ocmobile.runtime.RuntimeState.Starting || it is app.ocmobile.runtime.RuntimeState.Crashed }
+
+    /**
+     * The server's copy of a message that is already on the screen. It keeps its place in the list and the live
+     * speed count, and the text that came in as events: the server writes a reply down only when a piece of it
+     * ends, so its copy of one still being written is older, and taking it cut the beginning off.
+     */
+    private fun merged(m: app.ocmobile.api.MessageWithParts, old: ChatMessage?): ChatMessage {
+        val n = ChatMessage(m.info.id, m.info, old?.key ?: m.info.id)
+        n.parts.addAll(m.parts)
+        if (old == null) return n
+        n.firstDelta = old.firstDelta; n.lastDelta = old.lastDelta; n.activeMs = old.activeMs
+        if (m.info.isUser || m.info.time.completed != null) return n
+        old.parts.forEach { p ->
+            val i = n.parts.indexOfFirst { it.id == p.id }
+            // part ids grow over time, like the messages' own
+            if (i < 0) { if (p.type == "text" || p.type == "reasoning") n.parts.add(n.parts.indexOfFirst { it.id > p.id }.let { if (it < 0) n.parts.size else it }, p) }
+            else if (p.text.length > n.parts[i].text.length && p.text.startsWith(n.parts[i].text)) n.parts[i] = p
+        }
+        return n
     }
 
     private val pending = LinkedHashMap<Pair<String, String>, StringBuilder>()
@@ -120,7 +171,10 @@ class Chat(val id: String, private val api: OpenCodeApi) {
                 val info = props.obj("info")?.let { runCatching { OcJson.decodeFromJsonElement(MessageInfo.serializer(), it) }.getOrNull() } ?: return
                 val m = find(info.id)
                 if (m != null) {
+                    val ended = m.info.time.completed == null && info.time.completed != null
                     m.info = info
+                    // a reply that just ended feeds its model's average (only ones seen live, never on reload)
+                    if (ended && !info.isUser) Speed.of(m)?.let { r -> "${info.providerName}/${info.modelName}".takeIf { info.modelName != null }?.let { Speed.record(it, r) } }
                     if (info.role == "user") messages.removeAll { it.id.startsWith("zzzz-local-") }
                 } else {
                     // the real user message replaces the "local" one (the one we showed right away): same list key,
@@ -151,6 +205,11 @@ class Chat(val id: String, private val api: OpenCodeApi) {
                 val mid = props.str("messageID") ?: return
                 val pid = props.str("partID") ?: return
                 // Tokens arrive dozens per second: buffer them and apply at most once per frame.
+                find(mid)?.let {
+                    val now = System.currentTimeMillis()
+                    if (it.firstDelta == 0L) it.firstDelta = now else it.activeMs += (now - it.lastDelta).coerceAtMost(1000)
+                    it.lastDelta = now
+                }
                 pending.getOrPut(mid to pid) { StringBuilder() }.append(props.str("delta") ?: "")
                 if (!flushQueued) { flushQueued = true; frameHandler.postDelayed(flusher, 24) }
             }

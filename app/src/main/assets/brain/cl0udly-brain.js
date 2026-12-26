@@ -10,6 +10,9 @@
 //  - before each request, tool results from earlier turns are shrunk to their head and tail (the stored
 //    chat keeps them whole): the model has already acted on them, so they don't cost tokens again;
 //  - OpenCode's own compaction is turned on with pruning of old tool output;
+//  - pictures the agent looked at don't pile up in the request (the newest stay), and text cut through the middle
+//    of an emoji is repaired: strict providers refuse such a request as "invalid JSON";
+//  - after a provider refused a request as too big, the next ones of that chat are made smaller, so compacting it works;
 //  - a helper starts knowing the conversation: before each task call its brief gets what the user
 //    wrote, what the lead answered and what the other helpers reported (newest first, cut to a size),
 //    so the helpers and the lead work as one team instead of strangers.
@@ -50,6 +53,102 @@ ${lines.join("\n")}`
 // how much of an old tool result stays in the request (head + tail); the newest turns stay whole
 const OLD_KEEP = 600
 const FRESH_TURNS = 2
+
+// Pictures travel inside the request as text. A task that looks at video frames sent every one of them again with
+// each step, until the provider cut the request off and called it broken. Past the limit the oldest go, down to
+// half of it at once: dropping one per step would change the start of the request, and its cached price, every time.
+const IMAGES = 24
+const IMAGE_CHARS = 9_000_000
+const IMAGE_NOTE = "[An earlier picture was left out to keep the request small. Open the file again if you need it.]"
+
+/** Half of an emoji (a string cut between its two units) makes the request invalid for strict JSON parsers. */
+const whole = (t) => (typeof t.toWellFormed === "function" ? t.toWellFormed() : t.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\ufffd"))
+const headOf = (t, n) => whole(t.slice(0, n))
+const tailOf = (t, n) => (n > 0 ? whole(t.slice(-n)) : "")
+const middleOut = (t, keep, what) => headOf(t, keep) + `\n[… ${t.length - keep * 2} characters of ${what} left out …]\n` + tailOf(t, keep)
+function wholeDeep(v) {
+  if (typeof v === "string") return whole(v)
+  if (Array.isArray(v)) return v.map(wholeDeep)
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, wholeDeep(x)]))
+  return v
+}
+
+const isPicture = (f) => typeof f?.url === "string" && f.url.startsWith("data:") && /^(image|video|audio|application\/pdf)/.test(f.mime ?? "")
+
+/** Leaves the newest pictures within the limits. [dropped] remembers the ones that went, so they stay gone. */
+function trimPictures(msgs, dropped, maxCount, maxChars) {
+  const all = []
+  for (const m of msgs) for (const p of m?.parts ?? []) {
+    if (p?.type === "file" && isPicture(p)) all.push({ key: p.id ?? p.url.slice(-64), size: p.url.length })
+    else if (p?.type === "tool") (p.state?.attachments ?? []).forEach((a, i) => { if (isPicture(a)) all.push({ key: a.id ?? p.id + ":" + i, size: a.url.length }) })
+  }
+  const live = all.filter((x) => !dropped.has(x.key))
+  const total = live.reduce((n, x) => n + x.size, 0)
+  if (live.length > maxCount || total > maxChars) {
+    let count = 0, size = 0
+    for (let i = live.length - 1; i >= 0; i--) {
+      count++; size += live[i].size
+      // the newest one stays unless nothing at all may be sent
+      if (maxCount === 0 || (count > 1 && (count > maxCount / 2 || size > maxChars / 2))) dropped.add(live[i].key)
+    }
+  }
+  if (!dropped.size) return
+  for (const m of msgs) {
+    if (!Array.isArray(m?.parts)) continue
+    m.parts = m.parts.map((p) => {
+      if (p?.type === "file" && isPicture(p) && dropped.has(p.id ?? p.url.slice(-64)))
+        return { id: p.id, messageID: p.messageID, sessionID: p.sessionID, type: "text", synthetic: true, text: IMAGE_NOTE }
+      if (p?.type !== "tool" || !p.state?.attachments?.length) return p
+      const left = p.state.attachments.filter((a, i) => !isPicture(a) || !dropped.has(a.id ?? p.id + ":" + i))
+      return left.length === p.state.attachments.length ? p
+        : { ...p, state: { ...p.state, attachments: left, output: (p.state.output ?? "") + "\n" + IMAGE_NOTE } }
+    })
+  }
+}
+
+const textSize = (msgs) => {
+  let n = 0
+  for (const m of msgs) for (const p of m?.parts ?? []) {
+    if (p?.type === "text" || p?.type === "reasoning") n += p.text?.length ?? 0
+    else if (p?.type === "tool") n += (p.state?.output?.length ?? 0) + JSON.stringify(p.state?.input ?? {}).length
+  }
+  return n
+}
+
+/**
+ * Brings the chat under [cap] characters: the oldest long texts first, harder each round. The last message stays
+ * whole, it is what you just asked; only a summary ([all]) may cut it too.
+ */
+function squeeze(msgs, cap, all) {
+  for (const keep of [1500, 500, 150]) {
+    let over = textSize(msgs) - cap
+    for (let i = 0; i < msgs.length - (all ? 0 : 1) && over > 0; i++) {
+      const m = msgs[i]
+      if (!Array.isArray(m?.parts)) continue
+      m.parts = m.parts.map((p) => {
+        if (over <= 0) return p
+        if ((p?.type === "text" || p?.type === "reasoning") && p.text?.length > keep * 2 + 80) {
+          const text = middleOut(p.text, keep, "an earlier message"); over -= p.text.length - text.length
+          return { ...p, text }
+        }
+        if (p?.type === "tool" && p.state?.status === "completed" && p.state.output?.length > keep * 2 + 80) {
+          const out = middleOut(p.state.output, keep, "an earlier result"); over -= p.state.output.length - out.length
+          return { ...p, state: { ...p.state, output: out } }
+        }
+        return p
+      })
+    }
+    if (over <= 0) return
+  }
+}
+
+/** The provider refused the request itself: too big, or cut off on the way so its JSON no longer parses. */
+function refusedAsTooBig(e) {
+  const m = String(e?.data?.message ?? "").toLowerCase(), code = e?.data?.statusCode
+  if (e?.name === "ContextOverflowError" || code === 413) return true
+  if (/tool|function/.test(m)) return false
+  return /json|too large|too long|entity|payload|body|context|token|слишком|больш|превыш/.test(m) && (code === undefined || code === 400 || code === 422 || code >= 500)
+}
 
 // how much of the conversation a helper gets with its brief
 const TEAM_CONTEXT = 6000
@@ -100,6 +199,10 @@ async function rememberTool() {
 
 export const Cl0udlyBrain = async ({ client } = {}) => {
   const calls = new Map() // sessionID -> Map(signature -> count)
+  const dropped = new Map() // sessionID -> Set of pictures no longer sent
+  const sizes = new Map() // sessionID -> characters in the last request
+  const summing = new Set() // chats whose next request is the summary of a compaction
+  const caps = new Map() // sessionID -> { chars, step }: after a refusal as too big
   const tools = await rememberTool()
   return {
     ...(tools ? { tool: tools } : {}),
@@ -108,24 +211,44 @@ export const Cl0udlyBrain = async ({ client } = {}) => {
       config.compaction = { auto: true, prune: true, ...(config.compaction ?? {}) }
     },
 
+    // comes right before the summary's own messages go through the hook below
+    "experimental.session.compacting": async (input) => { if (input?.sessionID) summing.add(input.sessionID) },
+
     "experimental.chat.messages.transform": async (_input, output) => {
       const s = settings()
-      if (s.shrinkOld === false || !Array.isArray(output?.messages)) return
+      if (!Array.isArray(output?.messages)) return
       const msgs = output.messages
+      const id = msgs.find((m) => m?.info?.sessionID)?.info.sessionID
+      const cap = caps.get(id)
       // the turns to keep whole: from the user's last FRESH_TURNS messages on
       let users = 0, from = 0
       for (let i = msgs.length - 1; i >= 0; i--) {
         if (msgs[i]?.info?.role === "user" && ++users === FRESH_TURNS) { from = i; break }
       }
       const keep = Number(s.oldKeepChars ?? OLD_KEEP)
-      for (let i = 0; i < from; i++) {
+      if (s.shrinkOld !== false) for (let i = 0; i < from; i++) {
         for (const p of msgs[i]?.parts ?? []) {
           const st = p?.type === "tool" ? p.state : null
           if (!st || st.status !== "completed" || typeof st.output !== "string" || st.output.length <= keep * 2) continue
           // a copy, so the stored chat keeps the full text
-          p.state = { ...st, output: st.output.slice(0, keep) + `\n[… ${st.output.length - keep * 2} characters of an earlier result left out …]\n` + st.output.slice(-keep) }
+          p.state = { ...st, output: middleOut(st.output, keep, "an earlier result") }
         }
       }
+      if (!dropped.has(id)) dropped.set(id, new Set())
+      const hard = cap ? 2 ** (cap.step * 2) : 1 // a quarter of the pictures after each refusal
+      trimPictures(msgs, dropped.get(id), Math.floor(Number(s.images ?? IMAGES) / hard), Number(s.imageChars ?? IMAGE_CHARS) / hard)
+      if (cap) squeeze(msgs, cap.chars, summing.delete(id))
+      else summing.delete(id)
+      for (const m of msgs) {
+        if (!Array.isArray(m?.parts)) continue
+        m.parts = m.parts.map((p) => {
+          if (p?.type === "text" || p?.type === "reasoning") { const t = whole(p.text ?? ""); return t === p.text ? p : { ...p, text: t } }
+          if (p?.type !== "tool" || !p.state) return p
+          const st = p.state
+          return { ...p, state: { ...st, ...(typeof st.output === "string" ? { output: whole(st.output) } : {}), ...(st.input ? { input: wholeDeep(st.input) } : {}) } }
+        })
+      }
+      sizes.set(id, textSize(msgs))
     },
 
     "experimental.chat.system.transform": async (_input, output) => {
@@ -170,9 +293,9 @@ export const Cl0udlyBrain = async ({ client } = {}) => {
           const file = join(spillDir, `${input.sessionID}-${input.callID}.txt`)
           writeFileSync(file, text)
           const head = Math.floor(limit * 0.6), tail = Math.floor(limit * 0.3)
-          output.output = text.slice(0, head) +
+          output.output = headOf(text, head) +
             `\n\n[… ${text.length - head - tail} characters cut. The full output is in ${file}; read the lines you need from it (grep or read with an offset) …]\n\n` +
-            text.slice(text.length - tail)
+            tailOf(text, tail)
         } catch { /* the full text stays when the file can't be written */ }
       }
       if (note) output.output += note
@@ -181,7 +304,14 @@ export const Cl0udlyBrain = async ({ client } = {}) => {
     event: async ({ event }) => {
       // a new message from the user starts the loop count over
       if (event?.type === "message.updated" && event.properties?.info?.role === "user") calls.delete(event.properties.info.sessionID)
-      if (event?.type === "session.deleted") calls.delete(event.properties?.info?.id)
+      if (event?.type === "session.deleted") for (const m of [calls, dropped, sizes, caps, summing]) m.delete(event.properties?.info?.id)
+      // refused as too big: this chat's next requests are smaller, down to a floor, until it is compacted
+      if (event?.type === "session.error" && refusedAsTooBig(event.properties?.error)) {
+        const id = event.properties?.sessionID
+        const step = (caps.get(id)?.step ?? 0) + 1
+        if (id) caps.set(id, { step, chars: Math.max(12_000, Math.floor((sizes.get(id) ?? 200_000) * 0.55)) })
+      }
+      if (event?.type === "session.compacted") caps.delete(event.properties?.sessionID)
     },
   }
 }

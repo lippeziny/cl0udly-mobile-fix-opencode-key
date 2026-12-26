@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- a widget at rest: two pictures that take turns, and over them the clocks and what can be tapped -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="match_parent">
+    <ViewFlipper android:id="@+id/widget_flip" android:layout_width="match_parent" android:layout_height="match_parent" android:animateFirstView="false" android:inAnimation="@anim/widget_fade_in" android:outAnimation="@anim/widget_fade_out">
+        <ImageView android:id="@+id/widget_a" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:importantForAccessibility="no" />
+        <ImageView android:id="@+id/widget_b" android:layout_width="match_parent" android:layout_height="match_parent" android:scaleType="fitXY" android:importantForAccessibility="no" />
+    </ViewFlipper>
+    <FrameLayout android:id="@+id/widget_over" android:layout_width="match_parent" android:layout_height="match_parent" />
+</FrameLayout>

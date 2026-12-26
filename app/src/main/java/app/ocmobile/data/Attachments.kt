@@ -31,27 +31,38 @@ object Attachments {
      * A prompt part for an attachment. Models only take what they can (images, sometimes PDF);
      * the rest (audio, video, archives, any files) goes onto the environment's disk and the agent is told where.
      */
-    fun toPart(ctx: Context, a: Attachment): JsonObject {
+    /** [uploads] is where a file that can't go into the message is saved: the chat's own folder for a regular chat. */
+    fun toPart(ctx: Context, a: Attachment, uploads: String = UPLOADS): JsonObject {
         val m = app.ocmobile.Graph.catalog.model(app.ocmobile.Graph.prefs.providerId, app.ocmobile.Graph.prefs.modelId)
-        val inline = (a.isImage && m?.supportsImages != false) || (a.mime == "application/pdf" && m?.capabilities?.input?.pdf == true)
-        if (inline) return toFilePart(ctx, a)
-        val bytes = ctx.contentResolver.openInputStream(a.uri)!!.use { it.readBytes() }
+        // a drawing in SVG is text, no model takes it as a picture: it goes to the disk like any file
+        val picture = a.isImage && a.mime != "image/svg+xml"
+        val inline = (picture && m?.supportsImages != false) || (a.mime == "application/pdf" && m?.capabilities?.input?.pdf == true)
+        // a picture or PDF goes into the message only while it is small enough to hold in memory
+        val size = runCatching { ctx.contentResolver.openAssetFileDescriptor(a.uri, "r")?.use { it.length } }.getOrNull() ?: -1L
+        if (inline && (picture || size in 0..INLINE_MAX)) return toFilePart(ctx, a)
         if (app.ocmobile.Graph.devices.isRemote) {
             // a file can't be put on someone else's computer: send the text right in the message
-            if (!isTextLike(a.mime, a.name) || bytes.size > 256_000) throw java.io.IOException("Only images and text files can be sent to a remote device")
+            if (!isTextLike(a.mime, a.name) || size > 256_000) throw java.io.IOException("Only images and text files can be sent to a remote device")
+            val bytes = ctx.contentResolver.openInputStream(a.uri)!!.use { java.io.BufferedInputStream(it).let { b -> val o = ByteArrayOutputStream(); val buf = ByteArray(8192); while (o.size() <= 256_000) { val k = b.read(buf); if (k < 0) break; o.write(buf, 0, k) }; o.toByteArray() } }
+            if (bytes.size > 256_000) throw java.io.IOException("Only images and text files can be sent to a remote device")
             return synthetic("<attached-file name=\"${a.name}\" mime=\"${a.mime}\" size=\"${bytes.size}\"/>\nContents of ${a.name}:\n```\n${String(bytes)}\n```")
         }
-        val dir = app.ocmobile.Graph.paths.host(UPLOADS).apply { mkdirs() }
+        val dir = app.ocmobile.Graph.paths.host(uploads).apply { mkdirs() }
         var f = java.io.File(dir, safeName(a.name))
         var i = 2
         while (f.exists()) { f = java.io.File(dir, safeName(a.name).let { n -> n.substringBeforeLast('.', n) + "-$i" + (if ('.' in n) "." + n.substringAfterLast('.') else "") }); i++ }
-        f.writeBytes(bytes)
-        val guest = "$UPLOADS/${f.name}"
+        // copied in pieces: a 400 MB file read whole ran the app out of memory
+        ctx.contentResolver.openInputStream(a.uri)!!.use { inp -> f.outputStream().use { inp.copyTo(it, 256 * 1024) } }
+        val n = f.length()
+        val guest = "$uploads/${f.name}"
         return synthetic(
-            "<attached-file path=\"$guest\" name=\"${a.name}\" mime=\"${a.mime}\" size=\"${bytes.size}\"/>\n" +
-                "The user attached the file ${a.name} (${a.mime}, ${human(bytes.size.toLong())}). It is saved at $guest — open it with your tools when needed.", // i18n-ignore
+            "<attached-file path=\"$guest\" name=\"${a.name}\" mime=\"${a.mime}\" size=\"$n\"/>\n" +
+                "The user attached the file ${a.name} (${a.mime}, ${human(n)}). It is saved at $guest — open it with your tools when needed.", // i18n-ignore
         )
     }
+
+    /** A PDF bigger than this goes to the disk like any file instead of into the message. */
+    private const val INLINE_MAX = 20_000_000L
 
     const val UPLOADS = "/root/uploads"
 
@@ -76,10 +87,12 @@ object Attachments {
         var bytes = ctx.contentResolver.openInputStream(a.uri)!!.use { it.readBytes() }
         var mime = a.mime
         var name = a.name
-        if (a.isImage && mime != "image/gif" && (bytes.size > RECOMPRESS_ABOVE || largeEdge(bytes) > MAX_EDGE)) {
-            bytes = recompress(bytes)
-            mime = "image/jpeg"
-            name = name.substringBeforeLast('.') + ".jpg"
+        // models take these four; a photo in HEIC or AVIF (an iPhone's, a new Samsung's) went as it was and was refused
+        val known = mime in setOf("image/jpeg", "image/png", "image/webp", "image/gif")
+        if (a.isImage && mime != "image/gif" && (!known || bytes.size > RECOMPRESS_ABOVE || largeEdge(bytes) > MAX_EDGE || rotation(bytes) != 0f)) {
+            val small = recompress(bytes)
+            if (small != null) { bytes = small; mime = "image/jpeg"; name = name.substringBeforeLast('.') + ".jpg" }
+            else if (!known) throw java.io.IOException(I18n.t("This phone can't open the picture") + ": " + a.name)
         }
         val url = "data:$mime;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
         return buildJsonObject {
@@ -96,25 +109,33 @@ object Attachments {
         return maxOf(o.outWidth, o.outHeight)
     }
 
-    private fun recompress(b: ByteArray): ByteArray {
+    /** How the phone was held, which models don't look at: the picture is turned before it goes. */
+    private fun rotation(b: ByteArray): Float = runCatching {
+        when (ExifInterface(b.inputStream()).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+        }
+    }.getOrDefault(0f)
+
+    /** The picture as a JPEG of at most [MAX_EDGE]; null when the phone can't read it. */
+    private fun recompress(b: ByteArray): ByteArray? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(b, 0, b.size, bounds)
         var sample = 1
         while (maxOf(bounds.outWidth, bounds.outHeight) / sample > MAX_EDGE * 2) sample *= 2
-        var bmp = BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return b
+        var bmp = BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
         val scale = MAX_EDGE.toFloat() / maxOf(bmp.width, bmp.height)
         val m = Matrix()
         if (scale < 1f) m.postScale(scale, scale)
-        val rotation = runCatching {
-            when (ExifInterface(b.inputStream()).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) {
-                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                else -> 0f
-            }
-        }.getOrDefault(0f)
+        val rotation = rotation(b)
         if (rotation != 0f) m.postRotate(rotation)
         if (!m.isIdentity) bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+        // JPEG has no transparency: a logo's clear background came out black
+        if (bmp.hasAlpha()) bmp = Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888).also { flat ->
+            android.graphics.Canvas(flat).run { drawColor(android.graphics.Color.WHITE); drawBitmap(bmp, 0f, 0f, null) }
+        }
         val out = ByteArrayOutputStream()
         bmp.compress(Bitmap.CompressFormat.JPEG, 86, out)
         return out.toByteArray()

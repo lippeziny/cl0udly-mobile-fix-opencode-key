@@ -137,7 +137,7 @@ fun UpdateHost() {
                         Box(Modifier.fillMaxWidth(s.progress.coerceIn(0.02f, 1f)).height(6.dp).clip(CircleShape).background(c.accent))
                     }
                     Spacer(Modifier.height(10.dp))
-                    Txt("Downloading… ${(s.progress * 100).toInt()}%" + if (s.r.size > 0) "  ·  ${s.r.size / 1_048_576} MB" else "", size = 14.sp, color = c.textDim)
+                    Txt("Downloading… ${(s.progress * 100).toInt()}%" + if (s.r.size > 0) ", ${s.r.size / 1_048_576} MB" else "", size = 14.sp, color = c.textDim)
                 }
                 is State.Installing -> Txt("Opening the installer…", size = 14.sp, color = c.textDim)
                 is State.Available, is State.Failed -> if (r == null) Pill("Try again", { Updater.check() }, Modifier.fillMaxWidth())
@@ -185,7 +185,14 @@ private fun UpdateBar(r: app.ocmobile.data.Updater.Release, onOpen: () -> Unit) 
 private fun WhatsNewHost() {
     val p = Graph.prefs
     val now = Updater.current
+    if (WhatsNewUi.open) {
+        val (v, f) = WhatsNewFeatures.byVersion.entries.first().let { it.key to it.value }
+        return WhatsNewPage(v, f) { WhatsNewUi.open = false }
+    }
     if (!p.onboarded || p.seenVersion == now) return
+    // the old cl0udly look gets the old card that offers the new design; everyone else the full page
+    val features = WhatsNewFeatures.byVersion[now]
+    if (features != null && !(p.seenVersion.isNotEmpty() && !p.designOffered)) return WhatsNewPage(now, features) { p.seenVersion = now }
     val lines = WhatsNew.notes[now]
     if (lines.isNullOrEmpty()) { LaunchedEffect(now) { p.seenVersion = now }; return }
     // someone who had the old cl0udly keeps it until they say "Try it" on the card
@@ -197,6 +204,20 @@ private fun WhatsNewHost() {
 /** What each version brought, said simply. The newest goes on top; add a line per feature when it lands. */
 object WhatsNew {
     val notes: Map<String, List<String>> = mapOf(
+        "0.0.3 beta-6" to listOf(
+            "Change a provider's address or key in place: tap it in Providers",
+            "Old chats with big files open again instead of closing the app",
+            "Disconnecting a provider is instant",
+            "The model menu fills in by itself once the server is up",
+            "A slow phone's server is no longer restarted over and over",
+        ),
+        "0.0.3 beta-5" to listOf(
+            "A simpler model picker: just the names. Hold one to pin it to the top",
+            "On tablets and in landscape the chat list stays beside the chat",
+            "Your own instructions in sets you can switch, import and share",
+            "Signing in with the new OpenCode keys works again",
+            "Indonesian",
+        ),
         "0.0.3 beta-2" to listOf(
             "Pages and pictures in Artifacts run right away, the code and more are in ⋮",
             "Providers show their own icons: Claude, OpenAI, Gemini, Ollama and others",

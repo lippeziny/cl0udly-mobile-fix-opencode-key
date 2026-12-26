@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widget_pad" android:layout_width="match_parent" android:layout_height="match_parent">
+    <TextClock android:id="@+id/widget_time" android:layout_width="match_parent" android:layout_height="match_parent" android:fontFamily="sans-serif-medium" android:textStyle="normal" android:includeFontPadding="false" android:maxLines="1" />
+</FrameLayout>

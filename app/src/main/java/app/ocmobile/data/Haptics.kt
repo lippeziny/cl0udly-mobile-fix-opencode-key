@@ -12,6 +12,8 @@ import app.ocmobile.Graph
  */
 object Haptics {
     fun send() = play(VibrationEffect.EFFECT_TICK, 12L)
+    /** A switch turned over, a letter falling into its place. */
+    fun tick() = play(VibrationEffect.EFFECT_TICK, 10L)
     fun done() = play(VibrationEffect.EFFECT_CLICK, 20L)
     fun error() = play(VibrationEffect.EFFECT_DOUBLE_CLICK, 18L, twice = true)
 

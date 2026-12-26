@@ -146,6 +146,7 @@ The user talks to you from a phone app. It cannot see your terminal or your disk
             val b = old.indexOf(END)
             val without = if (a >= 0 && b > a) (old.substring(0, a) + old.substring(b + END.length)).trim() else old.trim()
             Graph.paths.host("/root/outbox").mkdirs()
+            runCatching { Skills.seedBuiltin() }
             // memory itself goes with each request (systemBlock), so it can be off for a single chat
             val body = listOfNotNull(filesPrompt, Skills.prompt, GitHub.prompt).joinToString("\n\n")
             val block = "$START\n$body\n$END"

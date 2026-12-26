@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- the padding puts the tappable part exactly over the page's button; taps beside it fall through -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/widget_pad" android:layout_width="match_parent" android:layout_height="match_parent">
+    <FrameLayout android:id="@+id/widget_hit" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/widget_press" />
+</FrameLayout>

@@ -1,5 +1,6 @@
 package app.ocmobile.ui.components
 
+import androidx.compose.ui.graphics.compositeOver
 import app.ocmobile.ui.theme.kimiLike
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.animateContentSize
@@ -71,6 +72,7 @@ import app.ocmobile.api.ModelInfo
 import app.ocmobile.ui.Nav
 import app.ocmobile.ui.Route
 import app.ocmobile.ui.theme.Ic
+import app.ocmobile.ui.theme.Mo
 import app.ocmobile.ui.theme.Oc
 import kotlinx.coroutines.launch
 
@@ -104,7 +106,7 @@ fun KimiModelPill(onClick: () -> Unit) {
     val providers by Graph.catalog.providers.collectAsState()
     val name = providers.firstOrNull { it.id == prefs.providerId }?.models?.get(prefs.modelId)?.name?.takeIf { it.isNotBlank() } ?: prefs.modelId.ifBlank { "Model" }
     Row(
-        Modifier.padding(start = 8.dp).height(48.dp).widthIn(max = 196.dp).clip(CircleShape)
+        Modifier.padding(start = 8.dp).height(48.dp).widthIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 168).coerceIn(160, 260).dp).clip(CircleShape)
             .background(if (Oc.almost) androidx.compose.ui.graphics.Color.Transparent else c.surfaceHigh.copy(alpha = 0.7f))
             .border(1.dp, c.border, CircleShape).tap(scale = 0.97f, onClick = onClick).padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -114,9 +116,20 @@ fun KimiModelPill(onClick: () -> Unit) {
             Spacer(Modifier.width(7.dp))
             Txt("beta", size = 15.sp, color = c.textDim, maxLines = 1)
         } else {
-            Txt("OpenCode", size = 17.sp, maxLines = 1)   // the model runs through OpenCode, so that's what we say, in any look
-            Spacer(Modifier.width(7.dp))
-            Txt(name.removeSuffix(" Free"), Modifier.weight(1f, fill = false), size = 17.sp, color = c.textDim, maxLines = 1)
+            // the model runs through OpenCode, so that's what we say, in any look; when both don't fit (a small phone,
+            // large text) the model's own name matters more and "OpenCode" steps aside
+            val model = name.removeSuffix(" Free")
+            val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+            val style = androidx.compose.ui.text.TextStyle(fontSize = 17.sp, fontFamily = Oc.body)
+            val room = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 168).coerceIn(160, 260).dp - 36.dp
+            val needed = with(androidx.compose.ui.platform.LocalDensity.current) {
+                (measurer.measure("OpenCode", style).size.width + measurer.measure(model, style).size.width).toDp() + 7.dp
+            }
+            if (needed <= room || model.length <= 6) {
+                Txt("OpenCode", size = 17.sp, maxLines = 1)
+                Spacer(Modifier.width(7.dp))
+            }
+            Txt(model, Modifier.weight(1f, fill = false), size = 17.sp, color = if (needed <= room) c.textDim else c.text, maxLines = 1)
         }
     }
 }
@@ -224,6 +237,7 @@ fun KimiModelPanel(onDismiss: () -> Unit, onMore: () -> Unit, onTeam: (() -> Uni
     val c = Oc.c
     val prefs = Graph.prefs
     val providers by Graph.catalog.providers.collectAsState()
+    LaunchedEffect(Unit) { Graph.catalog.askWhileEmpty() }
     var page by remember { mutableStateOf("main") }
     // a short choice (reasoning level, mode) opens right in the panel as a sheet from below, like in Kimi
     var drop by remember { mutableStateOf<String?>(null) }
@@ -237,18 +251,42 @@ fun KimiModelPanel(onDismiss: () -> Unit, onMore: () -> Unit, onTeam: (() -> Uni
         prefs.agent = name
         scope.launch { runCatching { Graph.api.patchConfig(kotlinx.serialization.json.buildJsonObject { put("default_agent", kotlinx.serialization.json.JsonPrimitive(name)) }) } }
     }
+    // opens out of the model pill with a little give and folds back into it before it goes
     val enter = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { enter.animateTo(1f, tween(220, easing = FastOutSlowInEasing)) }
-    val featured = remember(providers, prefs.recentModels, prefs.providerId, prefs.modelId) {
+    LaunchedEffect(Unit) { enter.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.82f, stiffness = 900f)) }
+    var closing by remember { mutableStateOf(false) }
+    fun dismiss() {
+        if (closing) return
+        closing = true
+        scope.launch { enter.animateTo(0f, tween(Mo.TAP, easing = Mo.Out)); onDismiss() }
+    }
+    // rows come in one after another, 25 ms apart, only on opening
+    fun Modifier.row(i: Int) = graphicsLayer {
+        val t = if (closing) 1f else ((enter.value - i * 0.05f) / 0.75f).coerceIn(0f, 1f)
+        alpha = t; translationY = (1f - t) * -6.dp.toPx()
+    }
+    var pinRev by remember { mutableStateOf(0) }
+    fun model(k: String) = Graph.catalog.model(k.substringBefore('/'), k.substringAfter('/'))?.let { k.substringBefore('/') to it }
+    // pinned ones on top, in the order pinned; then the three most recent that aren't pinned
+    val pinned = remember(providers, pinRev) { prefs.pinnedModels.split(',').filter { it.contains('/') }.mapNotNull(::model) }
+    val featured = remember(providers, prefs.recentModels, prefs.providerId, prefs.modelId, pinRev) {
         val out = LinkedHashMap<String, Pair<String, ModelInfo>>()
-        fun add(pid: String, m: ModelInfo?) { if (m != null) out.putIfAbsent("$pid/${m.id}", pid to m) }
+        fun add(pid: String, m: ModelInfo?) { if (m != null && !prefs.modelPinned(pid, m.id)) out.putIfAbsent("$pid/${m.id}", pid to m) }
         // the order of the recent list, not "selected first": the picked model stays where it was
-        prefs.recentModels.split(',').filter { it.contains('/') }.forEach { k -> add(k.substringBefore('/'), Graph.catalog.model(k.substringBefore('/'), k.substringAfter('/'))) }
+        prefs.recentModels.split(',').filter { it.contains('/') }.forEach { k -> model(k)?.let { (pid, m) -> add(pid, m) } }
         add(prefs.providerId, Graph.catalog.model(prefs.providerId, prefs.modelId))
         providers.firstOrNull { it.id == prefs.providerId }?.models?.values?.sortedByDescending { it.release_date ?: "" }?.forEach { add(prefs.providerId, it) }
         out.values.take(3).toList()
     }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    val haptic = rememberHaptic()
+    // a long press pins a model to the top of the panel, or lets it go
+    fun togglePin(pid: String, m: ModelInfo) {
+        val pin = !prefs.modelPinned(pid, m.id)
+        prefs.setModelPinned(pid, m.id, pin); pinRev++; haptic()
+        Graph.chats.toasts.tryEmit(app.ocmobile.data.I18n.t(if (pin) "Pinned to the top" else "Unpinned"))
+    }
+    // the back gesture goes up a level inside the panel (a choice, a page) before it closes the panel
+    Dialog(onDismissRequest = { when { drop != null -> drop = null; page != "main" -> page = "main"; else -> dismiss() } }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         // a stray touch must not throw the panel away: taps outside count only after it has been open a moment,
         // and with a choice open below they close that choice first
         val openedAt = remember { System.currentTimeMillis() }
@@ -257,28 +295,33 @@ fun KimiModelPanel(onDismiss: () -> Unit, onMore: () -> Unit, onTeam: (() -> Uni
                 System.currentTimeMillis() - openedAt < 450 -> Unit
                 drop != null -> drop = null
                 page != "main" -> page = "main"
-                else -> onDismiss()
+                else -> dismiss()
             }
         }) {
             Column(
                 Modifier.statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth()
-                    .graphicsLayer { alpha = enter.value; translationY = (1 - enter.value) * -24.dp.toPx(); scaleY = 0.96f + 0.04f * enter.value; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f) }
+                    .graphicsLayer {
+                        val v = enter.value
+                        alpha = (v * 1.6f).coerceIn(0f, 1f); translationY = (1 - v) * -10.dp.toPx()
+                        scaleX = 0.94f + 0.06f * v; scaleY = 0.88f + 0.12f * v
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0f)
+                    }
                     .clip(RoundedCornerShape(32.dp)).background(c.surfaceHigh).border(1.dp, c.border, RoundedCornerShape(32.dp))
                     .clickable(remember { MutableInteractionSource() }, null) {}
-                    .animateContentSize(tween(240, easing = FastOutSlowInEasing))
+                    .animateContentSize(tween(Mo.MEDIUM, easing = Mo.Out))
                     .padding(vertical = 10.dp),
             ) {
                 // panel pages switch with a slide: deeper goes right to left, back goes left to right
                 androidx.compose.animation.AnimatedContent(page, label = "panel", transitionSpec = {
                     val fwd = targetState != "main"
                     val dir = if (fwd) 1 else -1
-                    (androidx.compose.animation.slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 3 * dir } + androidx.compose.animation.fadeIn(tween(200))) togetherWith
-                        (androidx.compose.animation.slideOutHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 3 * dir } + androidx.compose.animation.fadeOut(tween(140)))
+                    (androidx.compose.animation.slideInHorizontally(tween(Mo.MEDIUM, easing = Mo.Out)) { it / 6 * dir } + androidx.compose.animation.fadeIn(tween(Mo.SMALL, delayMillis = 40))) togetherWith
+                        (androidx.compose.animation.slideOutHorizontally(tween(Mo.SMALL, easing = Mo.Out)) { -it / 8 * dir } + androidx.compose.animation.fadeOut(tween(Mo.TAP)))
                 }) { pg ->
                     Column {
                         if (pg != "main") KimiBackRow(when (pg) { "effort" -> "Reasoning level"; "agent" -> "Mode"; "team" -> "Sub-agents"; else -> "More models" }) { page = "main" }
                         when (pg) {
-                            "team" -> Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) { app.ocmobile.ui.screens.TeamPanel(onAll = onTeam, onCreated = onDismiss) }
+                            "team" -> Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) { app.ocmobile.ui.screens.TeamPanel(onAll = onTeam, onCreated = { dismiss() }) }
                             "effort" -> Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState())) {
                                 EffortMenu(onPicked = { page = "main" }, pad = 28.dp) { if (Winter.flake) Flake(Modifier.size(26.dp)) else Moon(Modifier.size(26.dp)) }
                             }
@@ -305,7 +348,7 @@ fun KimiModelPanel(onDismiss: () -> Unit, onMore: () -> Unit, onTeam: (() -> Uni
                                             item(key = "h-${p.id}") { ProviderHeader(p.id, p.name.ifBlank { p.id }, Modifier.padding(start = 12.dp)) }
                                             items(ms.size, key = { p.id + "/" + ms[it].id }) { k ->
                                                 val m = ms[k]
-                                                KimiPanelRow(m.name.ifBlank { m.id }, describe(m), prefs.providerId == p.id && prefs.modelId == m.id) { pickModel(p.id, m); onDismiss() }
+                                                ModelCard(p.id, m, prefs.providerId == p.id && prefs.modelId == m.id, prefs.modelPinned(p.id, m.id), logo = false, onLong = { togglePin(p.id, m) }) { pickModel(p.id, m); dismiss() }
                                             }
                                         }
                                     }
@@ -313,24 +356,28 @@ fun KimiModelPanel(onDismiss: () -> Unit, onMore: () -> Unit, onTeam: (() -> Uni
                                 }
                             }
                             else -> Box {
-                            val dim by androidx.compose.animation.core.animateFloatAsState(if (drop != null) 0.35f else 1f, tween(160), label = "dim")
+                            val dim by androidx.compose.animation.core.animateFloatAsState(if (drop != null) 0.35f else 1f, tween(Mo.SMALL), label = "dim")
                             Column(Modifier.heightIn(max = 600.dp).graphicsLayer { alpha = dim }.verticalScroll(rememberScrollState())) {
-                                if (featured.isEmpty()) Txt("No connected providers yet.", Modifier.padding(24.dp), color = c.textDim)
-                                featured.forEach { (pid, m) ->
-                                    val sel = !prefs.megaArmed && prefs.providerId == pid && prefs.modelId == m.id
-                                    KimiPanelRow(m.name.ifBlank { m.id }, describe(m), sel) {
-                                        pickModel(pid, m)
-                                        onDismiss()
-                                    }
-                                }
+                                if (featured.isEmpty() && pinned.isEmpty()) Txt("No connected providers yet.", Modifier.padding(24.dp), color = c.textDim)
+                                // two quiet groups when something is pinned: yours on top, then what you used lately
+                                // the providers' marks only tell models apart when there is more than one provider
+                                val logos = (pinned + featured).map { it.first }.distinct().size > 1
+                                if (pinned.isNotEmpty()) PanelLabel("Pinned")
+                                pinned.forEachIndexed { i, (pid, m) -> Box(Modifier.row(i)) {
+                                    ModelCard(pid, m, !prefs.megaArmed && prefs.providerId == pid && prefs.modelId == m.id, pinned = true, logo = logos, onLong = { togglePin(pid, m) }) { pickModel(pid, m); dismiss() }
+                                } }
+                                if (pinned.isNotEmpty() && featured.isNotEmpty()) PanelLabel("Recent")
+                                featured.forEachIndexed { i, (pid, m) -> Box(Modifier.row(pinned.size + i)) {
+                                    ModelCard(pid, m, !prefs.megaArmed && prefs.providerId == pid && prefs.modelId == m.id, pinned = false, logo = logos, onLong = { togglePin(pid, m) }) { pickModel(pid, m); dismiss() }
+                                } }
                                 // saved setups: one tap switches model, agent and permission mode together
                                 app.ocmobile.data.Profiles.all().takeIf { it.isNotEmpty() }?.let { list ->
                                     KimiDivider()
-                                    list.forEach { pr -> KimiPanelRow(pr.name, "Profile: " + listOf(pr.agent, pr.perm).filter { it.isNotBlank() }.joinToString(", "), !prefs.megaArmed && app.ocmobile.data.Profiles.isCurrent(pr)) { prefs.megaArmed = false; app.ocmobile.data.Profiles.apply(pr); onDismiss() } } // i18n-ignore
+                                    list.forEach { pr -> KimiPanelRow(pr.name, "Profile: " + listOf(pr.agent, pr.perm).filter { it.isNotBlank() }.joinToString(", "), !prefs.megaArmed && app.ocmobile.data.Profiles.isCurrent(pr)) { prefs.megaArmed = false; app.ocmobile.data.Profiles.apply(pr); dismiss() } } // i18n-ignore
                                 }
                                 if (prefs.megaEnabled) {
                                     KimiDivider()
-                                    KimiPanelRow("Mega search  beta", "Searches the web for a long time, up to your limits", prefs.megaArmed) { prefs.megaArmed = true; onDismiss() }
+                                    KimiPanelRow("Mega search  beta", "Searches the web for a long time, up to your limits", prefs.megaArmed) { prefs.megaArmed = true; dismiss() }
                                 }
                                 KimiDivider()
                                 KimiNavRow("More models", null) { page = "all" }
@@ -347,8 +394,8 @@ fun KimiModelPanel(onDismiss: () -> Unit, onMore: () -> Unit, onTeam: (() -> Uni
                             drop?.let { shownDrop = it }
                             androidx.compose.animation.AnimatedVisibility(
                                 drop != null, Modifier.align(Alignment.BottomCenter),
-                                enter = androidx.compose.animation.slideInVertically(tween(180, easing = FastOutSlowInEasing)) { it / 3 } + androidx.compose.animation.fadeIn(tween(140)),
-                                exit = androidx.compose.animation.slideOutVertically(tween(140)) { it / 3 } + androidx.compose.animation.fadeOut(tween(100)),
+                                enter = androidx.compose.animation.slideInVertically(tween(Mo.MEDIUM, easing = Mo.Out)) { it / 3 } + androidx.compose.animation.fadeIn(tween(Mo.SMALL)),
+                                exit = androidx.compose.animation.slideOutVertically(tween(Mo.SMALL, easing = Mo.Out)) { it / 3 } + androidx.compose.animation.fadeOut(tween(Mo.TAP)),
                             ) {
                                 val effort = shownDrop == "effort"
                                 Column(
@@ -386,6 +433,39 @@ fun KimiModelPanel(onDismiss: () -> Unit, onMore: () -> Unit, onTeam: (() -> Uni
     }
 }
 
+/** A quiet group label inside the panel: "Pinned", "Recent". */
+@Composable
+private fun PanelLabel(text: String) = Txt(text, Modifier.padding(start = 28.dp, end = 28.dp, top = 10.dp, bottom = 2.dp), size = 13.sp, color = Oc.c.textDim)
+
+/**
+ * A model in the panel: just its name (and the provider's mark when there are several providers). Specs and prices
+ * here only made people stop and read; the one in use sits on a soft tile with the moon, pinned ones carry a small pin.
+ * A long press pins or unpins it.
+ */
+@Composable
+internal fun ModelCard(pid: String, m: ModelInfo, selected: Boolean, pinned: Boolean, logo: Boolean = true, onLong: () -> Unit, onClick: () -> Unit) {
+    val c = Oc.c
+    val bg by androidx.compose.animation.animateColorAsState(if (selected) c.text.copy(alpha = 0.06f) else Color.Transparent, tween(Mo.SMALL, easing = Mo.Out), label = "card")
+    Row(
+        Modifier.padding(horizontal = 12.dp, vertical = 2.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(bg)
+            .tap(scale = 0.98f, onLongClick = onLong, onClick = onClick).padding(start = if (logo) 14.dp else 16.dp, end = 16.dp, top = 15.dp, bottom = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (logo) {
+            val name = Graph.catalog.provider(pid)?.name?.ifBlank { null } ?: pid
+            Monogram(pid, name, 38.dp)
+            Spacer(Modifier.width(14.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Txt(m.name.ifBlank { m.id }, Modifier.weight(1f, fill = false), size = 19.sp, weight = FontWeight.Medium, maxLines = 1)
+                if (pinned) { Spacer(Modifier.width(8.dp)); Ico(Ic.Pin, tint = c.textDim, size = 14.dp) }
+            }
+        }
+        if (selected) { Spacer(Modifier.width(12.dp)); if (Winter.flake) Flake(Modifier.size(24.dp)) else Moon(Modifier.size(24.dp)) }
+    }
+}
+
 /** "Back" row on a nested panel page. */
 @Composable
 private fun KimiBackRow(title: String, onBack: () -> Unit) {
@@ -396,13 +476,6 @@ private fun KimiBackRow(title: String, onBack: () -> Unit) {
         Txt(title, size = 19.sp, weight = FontWeight.SemiBold, maxLines = 1)
     }
 }
-
-private fun describe(m: ModelInfo): String = buildList {
-    if (m.id.contains("free") || m.name.contains("Free", true)) add("Free")
-    m.limit?.context?.takeIf { it > 0 }?.let { add(if (it >= 1_000_000) "${it / 1_000_000}M context" else "${it / 1000}k context") }
-    if (m.reasoning) add("thinks before answering")
-    if (m.supportsImages) add("sees images")
-}.joinToString(" · ").replaceFirstChar { it.uppercase() }
 
 @Composable
 private fun KimiPanelRow(title: String, sub: String?, selected: Boolean, onClick: () -> Unit) {
@@ -498,7 +571,8 @@ fun KimiHero(code: Boolean, typing: Boolean = false, onMore: () -> Unit) {
         Spacer(Modifier.height(22.dp))
         // cl0udly: a new greeting every time
         val cloud = Oc.look.id == "cloud"
-        val hello = remember(code, cloud) { if (cloud) Greetings.pick(name, code) else null }
+        val keep = LocalSettled.current
+        val hello = remember(code, cloud) { if (cloud) Greetings.pick(name, code, keep) else null }
         Txt(
             hello ?: (app.ocmobile.data.I18n.t(if (name.isBlank()) "Hi." else "Hi, $name.") + "\n" + app.ocmobile.data.I18n.t(if (code) "What are we building today?" else "What shall we do today?")),
             size = 25.sp, weight = FontWeight.SemiBold, align = TextAlign.Center, lineHeight = 34.sp,
@@ -639,7 +713,7 @@ fun AskIdeas(code: Boolean, onPick: (String) -> Unit) {
     val ideas = remember(code) { (if (code) CODE_IDEAS else CHAT_IDEAS).shuffled().take(3) }
     Column(Modifier.padding(horizontal = 32.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ideas.forEach { t ->
-            Box(Modifier.clip(RoundedCornerShape(18.dp)).background(c.text.copy(alpha = 0.06f)).tap(scale = 0.97f) { onPick(t) }.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Box(Modifier.clip(RoundedCornerShape(18.dp)).background(c.text.copy(alpha = 0.06f).compositeOver(c.bg)).tap(scale = 0.97f) { onPick(t) }.padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Txt(t, size = 15.sp, color = c.textDim, maxLines = 1)
             }
         }

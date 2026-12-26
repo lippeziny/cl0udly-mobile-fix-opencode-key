@@ -16,6 +16,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.composed
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.widthIn
@@ -62,6 +64,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import kotlin.math.roundToInt
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.alpha
@@ -87,6 +91,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -114,8 +119,14 @@ fun Txt(
         fontFamily = family ?: Oc.body, maxLines = maxLines,
         overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis,
         textAlign = align, lineHeight = lineHeight,
+        // Inter's own "dynamic metrics": tighter the bigger it gets (-0.013em at 17, -0.022em at 32), which is
+        // what makes the Claude and ChatGPT apps read dense and calm instead of airy
+        letterSpacing = if (size.isSp && Oc.almost && (family == null || family == Oc.body)) interTracking(size.value).em else TextUnit.Unspecified,
     )
 }
+
+/** Inter's tracking for a size in sp, from its designers' formula a + b·e^(c·size). */
+fun interTracking(sp: Float): Float = (-0.0223f + 0.185f * kotlin.math.exp(-0.1745f * sp))
 
 /** Serif heading. */
 @Composable
@@ -125,7 +136,7 @@ fun Heading(text: String, modifier: Modifier = Modifier, size: TextUnit = 26.sp,
 @Composable
 fun Ico(v: ImageVector, modifier: Modifier = Modifier, tint: Color = Oc.c.text, size: Dp = 24.dp, contentDescription: String? = null) {
     androidx.compose.foundation.Image(
-        imageVector = if (Winter.icons) app.ocmobile.ui.theme.IcWinter.of(v) else v, contentDescription = contentDescription, modifier = modifier.size(size),
+        imageVector = if (Winter.icons) app.ocmobile.ui.theme.IcWinter.of(v) else v, contentDescription = contentDescription?.let { app.ocmobile.data.I18n.t(it) }, modifier = modifier.size(size),
         colorFilter = ColorFilter.tint(tint),
     )
 }
@@ -176,6 +187,7 @@ fun TopBar(
     serif: Boolean = false,
 ) {
     if (Oc.look.id == "claude") return ClaudeTopBar(title, left, right)
+    if (Oc.almost && title != null) return LargeTitleBar(title, left, right)
     Box(Modifier.fillMaxWidth().statusBarsPadding().height(64.dp).padding(horizontal = 8.dp)) {
         if (title != null) when (Oc.look.id) {
             "kimi", "cloud" -> Txt(title, Modifier.align(Alignment.Center).padding(horizontal = 64.dp), size = 20.sp, weight = FontWeight.SemiBold, maxLines = 1)
@@ -216,6 +228,93 @@ private fun ClaudeTopBar(title: String?, left: @Composable (() -> Unit)?, right:
             drawRoundRect(c.border, size = sheet, cornerRadius = r, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
         })
     }
+}
+
+/**
+ * cl0udly, as in the Claude and ChatGPT apps: the round buttons in a row on top, the screen's name large on the
+ * left under them. It rises 6 dp into place as the screen opens.
+ */
+@Composable
+private fun LargeTitleBar(title: String, left: @Composable (() -> Unit)?, right: @Composable RowScope.() -> Unit) {
+    val tc = LocalTitleCollapse.current
+    // 0 while the big title shows, 1 once it has gone up into the bar
+    val f = if (tc == null || tc.max <= 0f) 0f else (tc.px / tc.max).coerceIn(0f, 1f)
+    Column(Modifier.fillMaxWidth().statusBarsPadding()) {
+        Box(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 8.dp)) {
+            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalInTopBar provides true) {
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) { left?.invoke() }
+                    Row(verticalAlignment = Alignment.CenterVertically, content = right)
+                }
+            }
+            // the small title takes its place in the bar as the big one leaves, as in Claude and iOS
+            if (f > 0.55f) Txt(
+                title, Modifier.align(Alignment.Center).padding(horizontal = 64.dp).graphicsLayer {
+                    val k = ((f - 0.55f) / 0.45f).coerceIn(0f, 1f); alpha = k; translationY = (1f - k) * 6.dp.toPx()
+                }, size = 17.sp, weight = FontWeight.SemiBold, maxLines = 1,
+            )
+        }
+        // the big title scrolls up with the page and is gone by the time the list moves (TitleCollapse)
+        Box(
+            Modifier.fillMaxWidth().clipToBounds().layout { m, cons ->
+                val p = m.measure(cons.copy(minHeight = 0, maxHeight = androidx.compose.ui.unit.Constraints.Infinity))
+                if (tc != null && tc.max != p.height.toFloat()) tc.max = p.height.toFloat()
+                val off = (tc?.px ?: 0f).coerceIn(0f, p.height.toFloat())
+                layout(p.width, (p.height - off).roundToInt()) { p.place(0, -(off * 0.5f).roundToInt()) }
+            },
+        ) {
+            Txt(
+                title, Modifier.padding(start = 20.dp, end = 20.dp, top = 2.dp, bottom = 14.dp).riseIn(0).graphicsLayer {
+                    alpha = (1f - f * 1.6f).coerceIn(0f, 1f)
+                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                    val sc = 1f - 0.12f * f; scaleX = sc; scaleY = sc
+                },
+                size = 32.sp, weight = FontWeight.SemiBold, maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
+ * The large title of a screen collapsing as its page scrolls: each screen gets one (Root's ScreenFrame), the
+ * page's scrolling first moves the title up into the bar and only then the list, and back at the top it comes
+ * down again. Screens without a large title leave [max] at 0 and nothing is taken.
+ */
+class TitleCollapse {
+    companion object { val kept = HashMap<String, Float>() }
+    var px by androidx.compose.runtime.mutableFloatStateOf(0f)
+    var max by androidx.compose.runtime.mutableFloatStateOf(0f)
+    val conn = object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+        override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+            if (available.y >= 0f || max <= 0f || px >= max) return androidx.compose.ui.geometry.Offset.Zero
+            val take = maxOf(available.y, -(max - px)); px -= take
+            return androidx.compose.ui.geometry.Offset(0f, take)
+        }
+        override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+            if (available.y <= 0f || px <= 0f) return androidx.compose.ui.geometry.Offset.Zero
+            val give = minOf(available.y, px); px -= give
+            return androidx.compose.ui.geometry.Offset(0f, give)
+        }
+    }
+}
+
+val LocalTitleCollapse = androidx.compose.runtime.staticCompositionLocalOf<TitleCollapse?> { null }
+/**
+ * The screen was there before: it's the one back returns to, or the one showing under the finger during the
+ * back gesture. Its rows stand in place; rising in again, they blinked dark right after the gesture.
+ */
+val LocalSettled = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/**
+ * Rises [dy] into place and fades in once, when it first shows; [index] staggers a column of them 30 ms apart
+ * (the first eight). Off when the phone asks for less motion.
+ */
+fun Modifier.riseIn(index: Int, dy: Dp = 10.dp): Modifier = composed {
+    if (!app.ocmobile.ui.theme.rememberMotionEnabled() || LocalSettled.current) return@composed this
+    val a = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(Unit) { a.animateTo(1f, tween(220, delayMillis = 30 * index.coerceAtMost(8), easing = Mo.Out)) }
+    val px = with(androidx.compose.ui.platform.LocalDensity.current) { dy.toPx() }
+    graphicsLayer { alpha = a.value; translationY = (1f - a.value) * px }
 }
 
 /** Alternative Claude's header buttons: filled #2f2f2f circles. */
@@ -270,11 +369,16 @@ fun OcSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
         // cl0udly: an ink track with a paper knob when on, an outlined empty track when off
         val fill by animateColorAsState(if (checked) c.text else Color.Transparent, tween(Mo.SMALL, easing = Mo.Out), label = "fill")
         val knob by animateColorAsState(if (checked) c.bg else c.textDim, tween(Mo.SMALL, easing = Mo.Out), label = "knob")
-        val kx by animateDpAsState(if (checked) 24.dp else 4.dp, tween(Mo.SMALL, easing = Mo.Out), label = "kx")
+        // under the finger the knob stretches toward the side it is about to go to, and runs there with a little give
+        val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+        val held by src.collectIsPressedAsState()
+        val wide by animateDpAsState(if (held) 28.dp else 22.dp, tween(Mo.TAP, easing = Mo.Out), label = "wide")
+        val at by androidx.compose.animation.core.animateFloatAsState(if (checked) 1f else 0f, androidx.compose.animation.core.spring(0.72f, 900f), label = "at")
         Box(
             Modifier.minimumInteractiveComponentSize().width(54.dp).height(32.dp).clip(CircleShape).background(fill)
-                .border(1.dp, if (checked) c.text else c.border, CircleShape).then(toggle),
-        ) { Box(Modifier.offset(kx, 5.dp).size(22.dp).clip(CircleShape).background(knob)) }
+                .border(1.dp, if (checked) c.text else c.border, CircleShape)
+                .toggleable(checked, src, null, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = { app.ocmobile.data.Haptics.tick(); onChange(it) }),
+        ) { Box(Modifier.offset { androidx.compose.ui.unit.IntOffset((5.dp + (44.dp - wide) * at).roundToPx(), 0) }.padding(top = 5.dp).width(wide).height(22.dp).clip(CircleShape).background(knob)) }
         return
     }
     Box(
@@ -288,7 +392,7 @@ fun OcSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
 fun SectionLabel(text: String, modifier: Modifier = Modifier) {
     val c = Oc.c
     val m = modifier.padding(start = 20.dp, top = 22.dp, bottom = 10.dp)
-    if (Oc.almost) Txt(text, modifier.padding(start = 24.dp, top = 28.dp, bottom = 10.dp), size = 15.sp, color = c.textDim, weight = FontWeight.Medium)
+    if (Oc.almost) Txt(text, modifier.padding(start = 24.dp, top = 26.dp, bottom = 8.dp), size = 14.sp, color = c.textDim, weight = FontWeight.Medium)
     else Txt(text, m, size = 15.sp, color = c.textDim)
 }
 
@@ -299,12 +403,13 @@ fun SettingsGroup(modifier: Modifier = Modifier, content: @Composable ColumnScop
     // gaps between rows are painted with the group background: that gives 1px lines without separate dividers
     val m = when {
         // cl0udly: a paper sheet with a 1px edge, rows split by 1px lines
-        Oc.almost -> modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.border).border(1.dp, c.border, RoundedCornerShape(20.dp))
+        // cl0udly: filled tiles split by thin gaps of the page colour, rounded only at the group's ends (Claude)
+        Oc.almost -> modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(c.bg)
         Oc.look.id == "chatgpt" -> modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(Oc.round(18.dp)).background(c.border)
         // the gaps between rows show the page colour, not the pictures drawn behind the page
         else -> modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(Oc.round(24.dp)).background(c.bg)
     }
-    val gap = if (Oc.almost || Oc.look.id == "chatgpt") 1.dp else 2.dp
+    val gap = if (Oc.almost) 3.dp else if (Oc.look.id == "chatgpt") 1.dp else 2.dp
     Column(m, verticalArrangement = Arrangement.spacedBy(gap), content = content)
 }
 
@@ -325,7 +430,7 @@ fun SettingsRow(
     val look = Oc.look.id
     val almost = Oc.almost
     val bg = modifier.fillMaxWidth().background(c.surface)
-    val pad = if (almost) Modifier.heightIn(min = 68.dp).padding(horizontal = 16.dp, vertical = 12.dp) else Modifier.padding(horizontal = 20.dp, vertical = 15.dp)
+    val pad = if (almost) Modifier.heightIn(min = 60.dp).padding(horizontal = 18.dp, vertical = 12.dp) else Modifier.padding(horizontal = 20.dp, vertical = 15.dp)
     Row(
         // the title, subtitle and a switch are read as one item
         bg.then(if (onClick != null) Modifier.tap(scale = if (almost) 0.985f else 1f, onClick = onClick) else Modifier).semantics(mergeDescendants = true) {}.then(pad),
@@ -333,25 +438,36 @@ fun SettingsRow(
     ) {
         if (leading != null) { leading(); Spacer(Modifier.width(16.dp)) }
         else if (icon != null) when {
-            // cl0udly: the icon in a ring with a 1px line, a big flat target like the side menu
-            almost -> {
-                Box(Modifier.size(42.dp).clip(CircleShape).border(1.dp, c.border, CircleShape), contentAlignment = Alignment.Center) { Ico(icon, tint = titleColor, size = 21.dp) }
-                Spacer(Modifier.width(16.dp))
-            }
+            // cl0udly: a plain line icon, as in Claude and ChatGPT
+            almost -> { Ico(icon, tint = titleColor, size = 22.dp); Spacer(Modifier.width(16.dp)) }
             circleIcon || look.kimiLike -> {
                 Box(Modifier.size(40.dp).clip(CircleShape).background(c.surfaceHigh), contentAlignment = Alignment.Center) { Ico(icon, tint = titleColor, size = 21.dp) }
                 Spacer(Modifier.width(16.dp))
             }
             else -> { Ico(icon, tint = titleColor, size = if (look == "chatgpt") 22.dp else 26.dp); Spacer(Modifier.width(18.dp)) }
         }
+        // cl0udly, as in Claude: a short value ("Off", "Build", "Pro") stands on the right of a one-line row;
+        // a longer one goes under the title on a single line
+        val shown = subtitle?.let { app.ocmobile.data.I18n.t(it) }
+        val asValue = almost && trailing == null && shown != null && shown.length <= 16
         Column(Modifier.weight(1f)) {
-            Txt(title, size = 17.sp, color = titleColor, weight = if (almost) FontWeight.Medium else null)
-            if (subtitle != null) Txt(subtitle, size = if (almost) 14.5.sp else 14.sp, color = c.textDim, modifier = Modifier.padding(top = 3.dp))
+            Txt(title, size = 17.sp, color = titleColor, maxLines = if (almost) 1 else Int.MAX_VALUE)
+            if (subtitle != null && !asValue) Txt(subtitle, size = 14.sp, color = c.textDim, modifier = Modifier.padding(top = 2.dp), maxLines = if (almost) 1 else Int.MAX_VALUE)
         }
+        if (asValue) { Spacer(Modifier.width(12.dp)); Txt(subtitle!!, size = 16.sp, color = c.textDim, maxLines = 1) }
         if (trailing != null) { Spacer(Modifier.width(12.dp)); trailing() }
         // in cl0udly every row that opens something says so with a chevron
-        if (chevron || (almost && onClick != null && trailing == null)) Ico(Ic.ChevronRight, tint = c.textDim, size = if (almost) 20.dp else 22.dp)
+        if (chevron && !almost) Ico(Ic.ChevronRight, tint = c.textDim, size = 22.dp)
     }
+}
+
+/** A card standing by itself in a list: a flat sheet with a thin edge; the classic look keeps its dim glass. */
+@Composable
+fun Modifier.sheetCard(): Modifier {
+    val c = Oc.c
+    val shape = if (Oc.almost) RoundedCornerShape(20.dp) else Oc.round(30.dp)
+    return if (Oc.almost) this.clip(shape).background(c.surface).border(1.dp, c.border, shape)
+    else this.clip(shape).background(Color.Black.copy(alpha = .22f)).border(1.dp, c.border.copy(alpha = .6f), shape)
 }
 
 @Composable
@@ -481,6 +597,16 @@ fun OcDialog(
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.setDimAmount(0f)
+        // the back gesture shrinks the card with the finger, as in the system's own windows; let go to close it
+        androidx.activity.compose.PredictiveBackHandler(!closing) { progress ->
+            try {
+                progress.collect { e -> open.snapTo(1f - 0.45f * e.progress) }
+                close(onDismiss)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                scope.launch { open.animateTo(1f, tween(Mo.SMALL, easing = Mo.Out)) }
+                throw e
+            }
+        }
         Box(
             Modifier.fillMaxSize().background(c.scrim.copy(alpha = c.scrim.alpha * open.value))
                 .clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) { close(onDismiss) }
@@ -490,17 +616,18 @@ fun OcDialog(
             Column(
                 Modifier.padding(horizontal = 24.dp).widthIn(max = 440.dp).fillMaxWidth()
                     .graphicsLayer { alpha = open.value; val k = 0.94f + 0.06f * open.value; scaleX = k; scaleY = k }
-                    .clip(Oc.round(28.dp)).background(c.surface)
+                    .clip(Oc.round(28.dp)).background(c.surface).then(if (Oc.almost) Modifier.border(1.dp, c.border, Oc.round(28.dp)) else Modifier)
                     .clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) {}
-                    .padding(start = 24.dp, end = 12.dp, top = 24.dp, bottom = 12.dp),
+                    .padding(start = 24.dp, end = 12.dp, top = 24.dp, bottom = if (Oc.almost) 20.dp else 12.dp),
             ) {
-                Txt(title, Modifier.padding(end = 12.dp), size = 20.sp, weight = FontWeight.Medium)
+                Txt(title, Modifier.padding(end = 12.dp), size = 20.sp, weight = if (Oc.almost) FontWeight.SemiBold else FontWeight.Medium, lineHeight = 26.sp)
                 Spacer(Modifier.height(14.dp))
                 Box(Modifier.padding(end = 12.dp)) {
                     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides c.textDim) { content() }
                 }
-                Spacer(Modifier.height(16.dp))
-                Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.height(if (Oc.almost) 22.dp else 16.dp))
+                if (Oc.almost) DialogButtons(if (onConfirm == null) "OK" else dismissText, { close(onDismiss) }, confirmText.takeIf { onConfirm != null }, { onConfirm?.let { close(it) } }, danger)
+                else Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.minimumInteractiveComponentSize().clip(Oc.pill).clickable { close(onDismiss) }.padding(horizontal = 14.dp, vertical = 10.dp)) {
                         Txt(if (onConfirm == null) "OK" else dismissText, size = 16.sp, color = c.textDim)
                     }
@@ -513,11 +640,36 @@ fun OcDialog(
     }
 }
 
+/**
+ * A dialog's answers in cl0udly: two pills of the same width, the action filled with ink (red when something is
+ * lost for good). Words too long to stand side by side go one under the other, the action first.
+ */
+@Composable
+private fun DialogButtons(no: String, onNo: () -> Unit, yes: String?, onYes: () -> Unit, danger: Boolean) {
+    val c = Oc.c
+    @Composable fun one(text: String, filled: Boolean, onClick: () -> Unit, m: Modifier) = Box(
+        m.height(46.dp).clip(Oc.pill)
+            .then(if (filled) Modifier.background(if (danger) c.danger else c.text) else Modifier.border(1.dp, c.border, Oc.pill))
+            .tap(onClick = onClick).semantics { role = androidx.compose.ui.semantics.Role.Button }.padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) { Txt(text, size = 15.sp, color = if (!filled) c.text else if (danger) Color.White else c.bg, weight = FontWeight.Medium, maxLines = 1) }
+    val m = Modifier.padding(end = 12.dp).fillMaxWidth()
+    if (yes == null) return one(no, false, onNo, m)
+    val long = maxOf(app.ocmobile.data.I18n.t(no).length, app.ocmobile.data.I18n.t(yes).length) > 15
+    if (long) Column(m, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        one(yes, true, onYes, Modifier.fillMaxWidth()); one(no, false, onNo, Modifier.fillMaxWidth())
+    } else Row(m, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        one(no, false, onNo, Modifier.weight(1f)); one(yes, true, onYes, Modifier.weight(1f))
+    }
+}
+
 /** Picker row in dialogs/sheets: blue highlight and a check on the selected one. */
 @Composable
 fun ChoiceRow(label: String, selected: Boolean, onClick: () -> Unit, icon: ImageVector? = null, subtitle: String? = null, badge: String? = null) {
     val c = Oc.c
-    val col by animateColorAsState(if (selected) c.link else c.text, tween(Mo.SMALL, easing = Mo.Out), label = "choice")
+    // the picked one is the darkest ink, not a paler one: in cl0udly it read as switched off
+    val pick = if (Oc.almost) c.text else c.link
+    val col by animateColorAsState(if (selected) pick else c.text, tween(Mo.SMALL, easing = Mo.Out), label = "choice")
     Row(
         Modifier.fillMaxWidth().tap(scale = 1f, onClick = onClick).semantics { this.selected = selected }.padding(horizontal = 24.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -525,7 +677,7 @@ fun ChoiceRow(label: String, selected: Boolean, onClick: () -> Unit, icon: Image
         if (icon != null) { Ico(icon, tint = col, size = 26.dp); Spacer(Modifier.width(20.dp)) }
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Txt(label, size = 19.sp, color = col)
+                Txt(label, size = 19.sp, color = col, weight = if (selected && Oc.almost) FontWeight.Medium else null)
                 if (badge != null) { Spacer(Modifier.width(10.dp)); Chip(badge) }
             }
             if (subtitle != null) Txt(subtitle, size = 14.sp, color = c.textDim, modifier = Modifier.padding(top = 2.dp))
@@ -534,7 +686,24 @@ fun ChoiceRow(label: String, selected: Boolean, onClick: () -> Unit, icon: Image
             selected,
             enter = androidx.compose.animation.fadeIn(tween(Mo.SMALL, easing = Mo.Out)) + androidx.compose.animation.scaleIn(tween(Mo.SMALL, easing = Mo.Out), initialScale = 0.6f),
             exit = androidx.compose.animation.fadeOut(tween(Mo.TAP, easing = Mo.Out)),
-        ) { Ico(Ic.Check, tint = c.link, size = 24.dp) }
+        ) { DrawnCheck(pick, 22.dp) }
+    }
+}
+
+/** A check that is written, not shown: the stroke runs from its short end to the long one as it appears. */
+@Composable
+fun DrawnCheck(color: Color, size: Dp = 22.dp) {
+    val motion = app.ocmobile.ui.theme.rememberMotionEnabled()
+    val p = remember { androidx.compose.animation.core.Animatable(if (motion) 0f else 1f) }
+    LaunchedEffect(Unit) { p.animateTo(1f, tween(Mo.MEDIUM, easing = Mo.Out)) }
+    Canvas(Modifier.size(size)) {
+        val s = this.size.minDimension
+        val a = Offset(s * .18f, s * .53f); val b = Offset(s * .41f, s * .75f); val e = Offset(s * .83f, s * .27f)
+        // the two strokes share the run by their length
+        val cut = 0.34f; val k = p.value
+        val w = s * 0.085f
+        drawLine(color, a, a + (b - a) * (k / cut).coerceAtMost(1f), w, StrokeCap.Round)
+        if (k > cut) drawLine(color, b, b + (e - b) * ((k - cut) / (1f - cut)), w, StrokeCap.Round)
     }
 }
 
@@ -542,11 +711,16 @@ fun ChoiceRow(label: String, selected: Boolean, onClick: () -> Unit, icon: Image
 fun Segmented(options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {
     val c = Oc.c
     val idx = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
-    // the plate slides from the old pick to the new one instead of jumping
-    val at by androidx.compose.animation.core.animateFloatAsState(idx.toFloat(), tween(Mo.MEDIUM, easing = Mo.Out), label = "seg")
+    // the plate slides from the old pick to the new one instead of jumping: the edge in front runs ahead and the
+    // one behind catches up, so it stretches on the way like something soft
+    var was by remember { mutableStateOf(idx) }
+    var right by remember { mutableStateOf(true) }
+    if (was != idx) { right = idx > was; was = idx }
+    val start by androidx.compose.animation.core.animateFloatAsState(idx.toFloat(), tween(if (right) Mo.MEDIUM else Mo.SMALL, easing = Mo.Out), label = "segStart")
+    val end by androidx.compose.animation.core.animateFloatAsState(idx + 1f, tween(if (right) Mo.SMALL else Mo.MEDIUM, easing = Mo.Out), label = "segEnd")
     androidx.compose.foundation.layout.BoxWithConstraints(modifier.clip(Oc.pill).background(c.surfaceHigh).padding(3.dp)) {
         val w = maxWidth / options.size.coerceAtLeast(1)
-        Box(Modifier.offset(x = w * at).width(w).height(42.dp).clip(Oc.pill).background(c.bg))
+        Box(Modifier.offset(x = w * start).width(w * (end - start).coerceAtLeast(0.5f)).height(42.dp).clip(Oc.pill).background(c.bg))
         Row {
             options.forEach { (key, label) ->
                 val sel = key == selected
