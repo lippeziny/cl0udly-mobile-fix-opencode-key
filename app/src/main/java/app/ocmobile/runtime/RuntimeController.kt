@@ -263,6 +263,7 @@ class RuntimeController(
             Brain.install()
             Brain.skipNpm()
             PhoneBridge.seedConfig()
+            app.ocmobile.data.Jailbreak.install()
             var cameUp = false
             medic.starting()
             val said = java.util.Collections.synchronizedList(ArrayList<String>())

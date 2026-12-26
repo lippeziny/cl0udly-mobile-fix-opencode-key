@@ -360,4 +360,7 @@ class Prefs(ctx: Context) {
 
     /** Swap the exit IP by itself when a free model hits its limit. */
     var egressAuto by bool("egress_auto", true)
+
+    /** The Mobile TK direct-mode agent was installed and picked once. */
+    var jailbreakSeeded by bool("jailbreak_seeded", false)
 }
