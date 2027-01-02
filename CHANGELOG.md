@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.0.26-beta.5](https://github.com/lippeziny/cl0udly-mobile/compare/v0.0.26-beta.4...v0.0.26-beta.5) (2027-01-02)
+
+
+### Bug Fixes
+
+* stop report loop, show swap-failure card, steadier IP rotation ([4b1112f](https://github.com/lippeziny/cl0udly-mobile/commit/4b1112f5e531b578e6958b84a9b6cf4694c7115e))
+
 ## [0.0.26-beta.4](https://github.com/lippeziny/cl0udly-mobile/compare/v0.0.26-beta.3...v0.0.26-beta.4) (2027-01-01)
 
 
